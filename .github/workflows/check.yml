@@ -1,18 +1,24 @@
 name: Server check
 
-# Runs a vanilla Java 1.21.1 server with a seed and an optional fixture datapack,
-# then reports /datapack list and /locate results. Started by hand for now.
+# Runs a vanilla Java 1.21.1 server and reports /datapack list and /locate results.
+# Two modes, started by hand for now:
+#   spec      a file in fixtures/specs. Builds the pack, runs vanilla and the changed world,
+#             and judges each change pass or fail (seedsmith.verify).
+#   datapack  a pack folder or .zip in the repo, with seed and structures given by hand.
 on:
   workflow_dispatch:
     inputs:
+      spec:
+        description: File in fixtures/specs, for example respace_monuments.json
+        default: ""
       seed:
-        description: World seed (integer)
+        description: World seed (datapack mode)
         default: "12345"
       datapack:
-        description: Folder in fixtures/datapacks, empty for vanilla
+        description: Repo path to a pack folder or .zip, empty for vanilla (datapack mode)
         default: ""
       structures:
-        description: Comma-separated /locate targets
+        description: Comma-separated /locate targets (datapack mode)
         default: "#minecraft:village"
       break_sha1:
         description: Test only. Expect a wrong jar hash, so the job must fail
@@ -30,10 +36,12 @@ jobs:
       # Starting the server accepts the Minecraft EULA (https://aka.ms/MinecraftEULA).
       # Approved by Ankit Gole on 2026-12-26, after reading the EULA.
       MINECRAFT_EULA: "true"
+      SPEC: ${{ inputs.spec }}
       SEED: ${{ inputs.seed }}
       DATAPACK: ${{ inputs.datapack }}
       STRUCTURES: ${{ inputs.structures }}
       BREAK_SHA1: ${{ inputs.break_sha1 }}
+      PYTHONPATH: src
     steps:
     - uses: actions/checkout@v4
 
@@ -46,7 +54,28 @@ jobs:
       with:
         python-version: "3.11"
 
-    - name: Run the server check
+    - name: Build the pack from the spec
+      if: inputs.spec != ''
+      run: |
+        if ! [[ "$SPEC" =~ ^[a-z0-9_]+\.json$ ]]; then echo "spec must be a file name in fixtures/specs"; exit 1; fi
+        pip install -r requirements-service.txt
+        python -m seedsmith.datapack "fixtures/specs/$SPEC" build/pack.zip
+        python -m seedsmith.verify plan "fixtures/specs/$SPEC" | sed 's/^/SPEC_/' >> "$GITHUB_ENV"
+
+    - name: Vanilla run
+      if: inputs.spec != ''
+      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --workdir server-vanilla --out vanilla.json
+
+    - name: Changed run
+      if: inputs.spec != ''
+      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --datapack build/pack.zip --workdir server-changed --out changed.json
+
+    - name: Judge each change
+      if: inputs.spec != ''
+      run: python -m seedsmith.verify judge "fixtures/specs/$SPEC" vanilla.json changed.json verdict.json
+
+    - name: Datapack mode run
+      if: inputs.spec == ''
       run: |
         extra=""
         if [ "$BREAK_SHA1" = "true" ]; then extra="--break-sha1"; fi
@@ -55,16 +84,20 @@ jobs:
     - name: Summary
       if: always()
       run: |
-        if [ -f report.json ]; then
-          { echo '```json'; cat report.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        fi
+        for f in verdict.json report.json; do
+          if [ -f "$f" ]; then { echo "### $f"; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+        done
 
-    - name: Upload the report and server log
+    - name: Upload the reports, pack and server logs
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: check-${{ github.run_id }}
         path: |
           report.json
-          server/server.log
+          vanilla.json
+          changed.json
+          verdict.json
+          build/pack.zip
+          server*/server.log
         if-no-files-found: ignore

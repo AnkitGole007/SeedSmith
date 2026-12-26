@@ -136,7 +136,12 @@ def write_server_dir(root: Path, seed: str, password: str, datapack: Optional[Pa
         "simulation-distance=2",
     ]) + "\n")
     if datapack:
-        shutil.copytree(datapack, root / "world" / "datapacks" / datapack.name)
+        packs = root / "world" / "datapacks"
+        packs.mkdir(parents=True, exist_ok=True)
+        if datapack.is_dir():
+            shutil.copytree(datapack, packs / datapack.name)
+        else:
+            shutil.copyfile(datapack, packs / datapack.name)
 
 
 def wait_ready(log: Path, proc: "subprocess.Popen[bytes]") -> float:
@@ -153,7 +158,7 @@ def wait_ready(log: Path, proc: "subprocess.Popen[bytes]") -> float:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--seed", required=True)
-    p.add_argument("--datapack", default="", help="folder inside fixtures/datapacks, or empty for vanilla")
+    p.add_argument("--datapack", default="", help="repo path to a pack folder or .zip, or empty for vanilla")
     p.add_argument("--structures", default="#minecraft:village", help="comma-separated /locate targets")
     p.add_argument("--workdir", default="server")
     p.add_argument("--out", default="report.json")
@@ -167,10 +172,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit("structures must be resource ids like minecraft:monument or #minecraft:village")
     datapack = None
     if args.datapack:
-        fixtures = (Path(__file__).resolve().parent.parent / "fixtures" / "datapacks").resolve()
-        datapack = (fixtures / args.datapack.removeprefix("fixtures/datapacks/")).resolve()
-        if fixtures not in datapack.parents or not (datapack / "pack.mcmeta").is_file():
-            raise SystemExit(f"datapack must be a folder with pack.mcmeta inside {fixtures}")
+        repo = Path(__file__).resolve().parent.parent
+        datapack = (repo / args.datapack).resolve()
+        ok_dir = datapack.is_dir() and (datapack / "pack.mcmeta").is_file()
+        ok_zip = datapack.is_file() and datapack.suffix == ".zip"
+        if repo not in datapack.parents or not (ok_dir or ok_zip):
+            raise SystemExit(f"datapack must be a folder with pack.mcmeta, or a .zip, inside {repo}")
     if os.environ.get("MINECRAFT_EULA") != "true":
         raise SystemExit("set MINECRAFT_EULA=true to accept the Minecraft EULA before the server starts")
 

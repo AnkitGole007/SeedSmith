@@ -1,0 +1,73 @@
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from seedsmith.datapack import PACK_FORMAT, build_zip
+from seedsmith.spec import ChangeSpec
+
+SPECS = Path(__file__).resolve().parent.parent / "fixtures" / "specs"
+
+
+def spec(*changes: dict) -> ChangeSpec:
+    return ChangeSpec.model_validate({"seed": 12345, "changes": list(changes)})
+
+
+def unzip(data: bytes) -> dict:
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return {n: json.loads(z.read(n)) for n in z.namelist()}
+
+
+@pytest.mark.parametrize("bad, match", [
+    ({"op": "respace", "structure": "village", "spacing": 8, "separation": 8}, "separation"),
+    ({"op": "respace", "structure": "village", "spacing": 8, "separation": 9}, "separation"),
+    ({"op": "respace", "structure": "village", "spacing": 0, "separation": 0}, "greater than or equal"),
+    ({"op": "add", "structure": "village", "biomes": ["minecraft:nether_wastes"]}, "overworld"),
+    ({"op": "add", "structure": "village", "biomes": []}, "at least 1"),
+    ({"op": "remove", "structure": "stronghold"}, "village"),
+    ({"op": "remove", "structure": "village", "radius": 1000}, "Extra inputs"),
+])
+def test_invalid_specs_rejected(bad, match):
+    with pytest.raises(ValidationError, match=match):
+        spec(bad)
+
+
+def test_one_change_per_structure():
+    with pytest.raises(ValidationError, match="repeated"):
+        spec({"op": "remove", "structure": "village"},
+             {"op": "add", "structure": "village", "biomes": ["minecraft:forest"]})
+
+
+def test_remove_empties_every_village_tag():
+    files = unzip(build_zip(spec({"op": "remove", "structure": "village"})))
+    assert files["pack.mcmeta"]["pack"]["pack_format"] == PACK_FORMAT == 48
+    tags = {n for n in files if "has_structure" in n}
+    assert len(tags) == 5
+    assert all(files[t] == {"replace": True, "values": []} for t in tags)
+
+
+def test_add_extends_one_tag_without_replace():
+    files = unzip(build_zip(spec({"op": "add", "structure": "ocean_monument", "biomes": ["minecraft:ocean"]})))
+    assert files["data/minecraft/tags/worldgen/biome/has_structure/ocean_monument.json"] == {
+        "replace": False, "values": ["minecraft:ocean"]}
+
+
+def test_respace_keeps_vanilla_salt_and_spread():
+    files = unzip(build_zip(spec({"op": "respace", "structure": "ocean_monument", "spacing": 16, "separation": 4})))
+    s = files["data/minecraft/worldgen/structure_set/ocean_monuments.json"]
+    assert s["placement"] == {"type": "minecraft:random_spread", "salt": 10387313, "separation": 4, "spacing": 16,
+                              "spread_type": "triangular"}
+    assert s["structures"] == [{"structure": "minecraft:monument", "weight": 1}]
+
+
+def test_same_spec_same_bytes():
+    s = spec({"op": "remove", "structure": "village"})
+    assert build_zip(s) == build_zip(s)
+
+
+@pytest.mark.parametrize("path", sorted(SPECS.glob("*.json")), ids=lambda p: p.name)
+def test_fixture_specs_are_valid(path):
+    assert unzip(build_zip(ChangeSpec.model_validate_json(path.read_text())))

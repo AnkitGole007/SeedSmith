@@ -1,0 +1,4 @@
+{
+  "seed": 12345,
+  "changes": [{"op": "respace", "structure": "ocean_monument", "spacing": 16, "separation": 4}]
+}
