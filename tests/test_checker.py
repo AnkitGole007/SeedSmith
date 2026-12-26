@@ -6,10 +6,22 @@ import pytest
 import check
 
 
-def test_parse_locate_found():
-    r = check.parse_locate("#minecraft:village",
-                           "The nearest #minecraft:village is at [-120, ~, 344] (366 blocks away)")
-    assert (r["found"], r["x"], r["z"], r["distance"]) == (True, -120, 344, 366)
+def test_parse_locate_found_tag_with_variant():
+    # exact text from CI run 51986792712 (1.21.1, seed 12345)
+    r = check.parse_locate("#minecraft:village", "The nearest #minecraft:village (minecraft:village_plains) "
+                                                 "is at [-144, ~, -832] (835 blocks away)")
+    assert (r["found"], r["variant"], r["x"], r["z"], r["distance"]) == (
+        True, "minecraft:village_plains", -144, -832, 835)
+
+
+def test_parse_locate_found_single_structure():
+    r = check.parse_locate("minecraft:monument", "The nearest minecraft:monument is at [120, ~, 344] (366 blocks away)")
+    assert (r["found"], r["variant"], r["x"]) == (True, "minecraft:monument", 120)
+
+
+def test_parse_locate_unknown_output_fails():
+    with pytest.raises(SystemExit, match="unrecognised"):
+        check.parse_locate("#minecraft:village", "Unknown or incomplete command")
 
 
 def test_parse_locate_not_found():

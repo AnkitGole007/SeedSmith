@@ -94,15 +94,23 @@ class Rcon:
         self.sock.close()
 
 
-LOCATE_FOUND = re.compile(r"The nearest (\S+) is at \[(-?\d+), (~|-?\d+), (-?\d+)\] \((\d+) blocks away\)")
+# 1.21.1 output, seen in CI run 51986792712:
+#   The nearest #minecraft:village (minecraft:village_plains) is at [-144, ~, -832] (835 blocks away)
+#   Could not find a structure of type "#minecraft:village" nearby
+LOCATE_FOUND = re.compile(
+    r"The nearest (\S+)(?: \((\S+)\))? is at \[(-?\d+), (?:~|-?\d+), (-?\d+)\] \((\d+) blocks away\)")
+LOCATE_NONE = re.compile(r"Could not find a structure of type \"[^\"]+\" nearby")
 
 
 def parse_locate(structure: str, text: str) -> Dict[str, Any]:
+    """Unknown output raises, so a changed message format fails the run instead of reading as 'none found'"""
     m = LOCATE_FOUND.search(text)
     if m:
-        return {"structure": structure, "found": True, "x": int(m.group(2)), "z": int(m.group(4)),
-                "distance": int(m.group(5)), "raw": text}
-    return {"structure": structure, "found": False, "raw": text}
+        return {"structure": structure, "found": True, "variant": m.group(2) or m.group(1),
+                "x": int(m.group(3)), "z": int(m.group(4)), "distance": int(m.group(5)), "raw": text}
+    if LOCATE_NONE.search(text):
+        return {"structure": structure, "found": False, "raw": text}
+    raise SystemExit(f"unrecognised /locate output: {text!r}")
 
 
 def parse_enabled_packs(text: str) -> List[str]:
@@ -122,7 +130,6 @@ def write_server_dir(root: Path, seed: str, password: str, datapack: Optional[Pa
         f"rcon.port={RCON_PORT}",
         f"rcon.password={password}",
         "server-ip=127.0.0.1",
-        "online-mode=false",
         "spawn-protection=0",
         "max-players=1",
         "view-distance=2",
