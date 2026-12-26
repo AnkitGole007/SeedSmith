@@ -1,34 +1,56 @@
 """HTTP API for Seedsmith.
 
-    GET  /healthz   -> liveness and guard settings, no token
-    POST /changes   -> needs X-Access-Token; 501 until Milestone 5 wires the planner and builder
+    GET  /healthz            -> liveness and settings, no token
+    POST /changes            {"request": "...", "seed": 12345}
+                             -> ChangeSpec, datapack zip (base64) and a started server check
+    GET  /checks/{id}        -> queued, running, passed, failed or error, with the verdict when done
 
 Guards, all set by environment variables:
-    ACCESS_TOKEN        required. POST /changes needs header X-Access-Token with this value.
-                        If unset, POST /changes returns 503 (fail closed).
+    ACCESS_TOKEN        required. POST /changes and GET /checks need header X-Access-Token with this value.
+                        If unset, they return 503 (fail closed).
     RATE_LIMIT_PER_MIN  POST /changes calls per minute across all callers (default 20)
     DAILY_BUDGET_USD    model spend per UTC day before POST /changes returns 503 (default 0.50)
+Also OPENROUTER_API_KEY (planner) and GITHUB_TOKEN, GITHUB_REPO (seedsmith.github).
 
 Run: uvicorn seedsmith.service:app --host 0.0.0.0 --port 8000
 Pattern copied from RealmWeaver-MADWE src/planner/service.py.
 """
+import base64
 import hmac
 import logging
 import os
 import threading
 import time
-from collections import deque
+import uuid
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, Optional
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from seedsmith.datapack import build_zip
+from seedsmith.github import CHECK_ID, GitHub, GitHubError
+from seedsmith.planner import MAX_PROMPT_CHARS, NothingToChange, Planner, PlannerError
 
 logger = logging.getLogger(__name__)
 
+UNKNOWN_COST_USD = 0.001  # counted when the provider reports no cost; above every measured request
+MAX_CACHED_CHECKS = 200   # ponytail: finished verdicts cached in memory, lost on restart; GitHub keeps the source
+
+
+class ChangeRequest(BaseModel):
+    request: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    seed: int = Field(ge=-2**63, le=2**63 - 1)
+
 
 def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[int] = None,
-               daily_budget_usd: Optional[float] = None) -> FastAPI:
+               daily_budget_usd: Optional[float] = None, planner: Optional[Planner] = None,
+               github: Optional[GitHub] = None) -> FastAPI:
     app = FastAPI(title="Seedsmith")
+    planner = planner or Planner()
+    github = github or GitHub()
+    finished: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
     token = access_token if access_token is not None else os.environ.get("ACCESS_TOKEN", "")
     rate_limit = rate_limit_per_min if rate_limit_per_min is not None else int(
         os.environ.get("RATE_LIMIT_PER_MIN", 20))
@@ -36,7 +58,7 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
         os.environ.get("DAILY_BUDGET_USD", 0.50))
     lock = threading.Lock()  # FastAPI runs sync handlers on a thread pool
     recent_calls: Deque[float] = deque()  # ponytail: one global window per process, per-client limits need a shared store
-    spend: Dict[str, Any] = {"day": "", "usd": 0.0}  # model spend for one UTC day; Milestone 4 adds to it
+    spend: Dict[str, Any] = {"day": "", "usd": 0.0}  # model spend for one UTC day
 
     def spent_today() -> float:
         today = datetime.now(timezone.utc).date().isoformat()
@@ -44,12 +66,17 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
             spend["day"], spend["usd"] = today, 0.0
         return float(spend["usd"])
 
-    def admit(given_token: Optional[str]) -> None:
-        """Refuse the request before it spends money: no token set, wrong token, too many calls, or budget used"""
+    def require_token(x_access_token: Optional[str] = Header(default=None)) -> None:
+        """A dependency, so it runs before the body is validated: no token means 401, never 422"""
         if not token:
             raise HTTPException(status_code=503, detail="ACCESS_TOKEN is not set on the server")
-        if not hmac.compare_digest(given_token or "", token):
+        if not hmac.compare_digest(x_access_token or "", token):
             raise HTTPException(status_code=401, detail="missing or wrong X-Access-Token")
+
+    def admit() -> None:
+        """Refuse the request before it spends money: too many calls, no model key, or budget used"""
+        if not planner.api_key:
+            raise HTTPException(status_code=503, detail="no model key configured (OPENROUTER_API_KEY)")
         with lock:
             if spent_today() >= budget:
                 raise HTTPException(status_code=503, detail="daily model budget reached, try again tomorrow (UTC)")
@@ -65,12 +92,67 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
     def healthz() -> Dict[str, Any]:
         with lock:
             left = round(max(0.0, budget - spent_today()), 6)
-        return {"status": "ok", "access_token_required": bool(token), "budget_left_today_usd": left}
+        return {"status": "ok", "access_token_required": bool(token), "budget_left_today_usd": left,
+                "model": planner.model, "model_key_set": bool(planner.api_key),
+                "github_token_set": bool(github.token), "github_repo": github.repo}
 
-    @app.post("/changes")
-    def create_change(x_access_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
-        admit(x_access_token)
-        raise HTTPException(status_code=501, detail="not built yet (Milestone 5)")
+    def add_spend(usd: Optional[float]) -> None:
+        with lock:
+            spent_today()
+            spend["usd"] += usd if usd is not None else UNKNOWN_COST_USD
+
+    @app.post("/changes", dependencies=[Depends(require_token)])
+    def create_change(body: ChangeRequest) -> Dict[str, Any]:
+        admit()
+        start = time.perf_counter()
+        try:
+            plan = planner.plan(body.request, seed=body.seed)
+        except NothingToChange as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        except PlannerError as e:
+            logger.warning("planning failed: %s", e)
+            add_spend(None)  # a failed call may still have been billed
+            raise HTTPException(status_code=502, detail=f"planning failed: {e}")
+        add_spend(plan.cost_usd)
+        try:
+            pack = build_zip(plan.spec)
+        except ValueError as e:  # clear_radius found no placement
+            raise HTTPException(status_code=422, detail=str(e))
+        check_id = uuid.uuid4().hex
+        check: Dict[str, Any] = {"id": check_id, "url": f"/checks/{check_id}"}
+        try:
+            github.start(check_id, plan.spec.model_dump_json())
+            check["status"] = "started"
+        except GitHubError as e:
+            logger.warning("check not started: %s", e)
+            check.update(status="error", detail=f"check not started: {e}")
+        logger.info("change %s: %d change(s), model=%s cost=%s check=%s", check_id, len(plan.spec.changes),
+                    plan.model, plan.cost_usd, check["status"])
+        return {"request": body.request, "spec": plan.spec.model_dump(), "check": check,
+                "zip_base64": base64.b64encode(pack).decode("ascii"), "zip_bytes": len(pack),
+                "plan": {"model": plan.model, "latency_s": plan.latency_s, "repairs": plan.repairs,
+                         "token_retries": plan.token_retries, "cost_usd": plan.cost_usd},
+                "total_s": round(time.perf_counter() - start, 3)}
+
+    @app.get("/checks/{check_id}", dependencies=[Depends(require_token)])
+    def get_check(check_id: str) -> Dict[str, Any]:
+        if not CHECK_ID.fullmatch(check_id):
+            raise HTTPException(status_code=404, detail="unknown check id")
+        with lock:
+            if check_id in finished:
+                return finished[check_id]
+        try:
+            result = github.status(check_id)
+        except GitHubError as e:
+            raise HTTPException(status_code=502, detail=f"could not read the check: {e}")
+        if result["status"] in ("passed", "failed", "error"):
+            with lock:
+                finished[check_id] = result
+                while len(finished) > MAX_CACHED_CHECKS:
+                    finished.popitem(last=False)
+        return result
 
     return app
 

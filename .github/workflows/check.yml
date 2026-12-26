@@ -1,13 +1,21 @@
 name: Server check
 
 # Runs a vanilla Java 1.21.1 server and reports /datapack list and /locate results.
-# Two modes, started by hand for now:
-#   spec      a file in fixtures/specs. Builds the pack, runs vanilla and the changed world,
-#             and judges each change pass or fail (seedsmith.verify).
-#   datapack  a pack folder or .zip in the repo, with seed and structures given by hand.
+# Modes:
+#   spec_json  a ChangeSpec as JSON, sent by the service (seedsmith.github) with a check_id.
+#   spec       a file in fixtures/specs, started by hand.
+#              Both build the pack, run vanilla and the changed world, and judge each change.
+#   datapack   a pack folder or .zip in the repo, with seed and structures given by hand.
+run-name: ${{ inputs.check_id != '' && format('check {0}', inputs.check_id) || 'Server check' }}
 on:
   workflow_dispatch:
     inputs:
+      check_id:
+        description: Set by the service, so it can find this run again
+        default: ""
+      spec_json:
+        description: ChangeSpec JSON (service mode)
+        default: ""
       spec:
         description: File in fixtures/specs, for example respace_monuments.json
         default: ""
@@ -37,6 +45,7 @@ jobs:
       # Approved by Ankit Gole on 2026-12-26, after reading the EULA.
       MINECRAFT_EULA: "true"
       SPEC: ${{ inputs.spec }}
+      SPEC_JSON: ${{ inputs.spec_json }}
       SEED: ${{ inputs.seed }}
       DATAPACK: ${{ inputs.datapack }}
       STRUCTURES: ${{ inputs.structures }}
@@ -55,27 +64,35 @@ jobs:
         python-version: "3.11"
 
     - name: Build the pack from the spec
-      if: inputs.spec != ''
+      if: inputs.spec != '' || inputs.spec_json != ''
       run: |
-        if ! [[ "$SPEC" =~ ^[a-z0-9_]+\.json$ ]]; then echo "spec must be a file name in fixtures/specs"; exit 1; fi
+        mkdir -p build
+        if [ -n "$SPEC_JSON" ]; then
+          printf '%s' "$SPEC_JSON" > build/spec.json
+          SPEC_FILE=build/spec.json
+        else
+          if ! [[ "$SPEC" =~ ^[a-z0-9_]+\.json$ ]]; then echo "spec must be a file name in fixtures/specs"; exit 1; fi
+          SPEC_FILE="fixtures/specs/$SPEC"
+        fi
+        echo "SPEC_FILE=$SPEC_FILE" >> "$GITHUB_ENV"
         pip install -r requirements-service.txt
-        python -m seedsmith.datapack "fixtures/specs/$SPEC" build/pack.zip
-        python -m seedsmith.verify plan "fixtures/specs/$SPEC" | sed 's/^/SPEC_/' >> "$GITHUB_ENV"
+        python -m seedsmith.datapack "$SPEC_FILE" build/pack.zip
+        python -m seedsmith.verify plan "$SPEC_FILE" | sed 's/^/SPEC_/' >> "$GITHUB_ENV"
 
     - name: Vanilla run
-      if: inputs.spec != ''
+      if: env.SPEC_FILE != ''
       run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --workdir server-vanilla --out vanilla.json
 
     - name: Changed run
-      if: inputs.spec != ''
+      if: env.SPEC_FILE != ''
       run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --datapack build/pack.zip --workdir server-changed --out changed.json
 
     - name: Judge each change
-      if: inputs.spec != ''
-      run: python -m seedsmith.verify judge "fixtures/specs/$SPEC" vanilla.json changed.json verdict.json
+      if: env.SPEC_FILE != ''
+      run: python -m seedsmith.verify judge "$SPEC_FILE" vanilla.json changed.json verdict.json
 
     - name: Datapack mode run
-      if: inputs.spec == ''
+      if: inputs.spec == '' && inputs.spec_json == ''
       run: |
         extra=""
         if [ "$BREAK_SHA1" = "true" ]; then extra="--break-sha1"; fi
@@ -99,5 +116,6 @@ jobs:
           changed.json
           verdict.json
           build/pack.zip
+          build/spec.json
           server*/server.log
         if-no-files-found: ignore
