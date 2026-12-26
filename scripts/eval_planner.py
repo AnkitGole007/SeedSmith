@@ -82,6 +82,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 plan = planner.plan(item["prompt"], seed=args.seed)
                 spec: Optional[ChangeSpec] = plan.spec
                 row.update(spec=plan.spec.model_dump(), raw=plan.raw, repairs=plan.repairs,
+                           token_retries=plan.token_retries,
                            latency_s=plan.latency_s, input_tokens=plan.input_tokens,
                            output_tokens=plan.output_tokens, cost_usd=plan.cost_usd)
             except NothingToChange:
@@ -109,6 +110,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "gold_misses": {r["id"]: r["gold_error"] for r in scored if r["gold_error"]},
         "invalid": {r["id"]: r["error"] for r in rows if not r["valid"]},
         "repairs": sum(r.get("repairs", 0) for r in valid),
+        "token_retries": sum(r.get("token_retries", 0) for r in valid),
         "latency_p50_s": percentile(latencies, 0.5), "latency_p95_s": percentile(latencies, 0.95),
         "cost_total_usd": round(sum(costs), 6) if costs else None,
     }

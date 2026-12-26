@@ -75,3 +75,26 @@ def test_clear_radius_reply_becomes_a_spec():
                           "biomes": None, "radius": 1000}]}
     plan = fake_planner([json.dumps(reply)]).plan("no villages within 1000 blocks", seed=12345)
     assert plan.spec.changes[0].model_dump() == {"structure": "village", "op": "clear_radius", "radius": 1000}
+
+
+def test_out_of_tokens_is_retried_once_with_a_bigger_budget():
+    seen = []
+    replies = [{"content": None, "finish_reason": "length"}, {"content": json.dumps(VALID)}]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        r = replies.pop(0)
+        return httpx.Response(200, json={"choices": [{"message": {"content": r["content"]},
+                                                      "finish_reason": r.get("finish_reason")}]})
+
+    plan = Planner(api_key="t", client=httpx.Client(transport=httpx.MockTransport(handler))).plan("x", seed=1)
+    assert [b["max_tokens"] for b in seen] == [1500, 3000]
+    assert (plan.calls, plan.token_retries, plan.repairs) == (2, 1, 0)
+
+
+def test_out_of_tokens_twice_fails():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": None}, "finish_reason": "length"}]})
+
+    with pytest.raises(PlannerError, match="ran out of tokens"):
+        Planner(api_key="t", client=httpx.Client(transport=httpx.MockTransport(handler))).plan("x", seed=1)

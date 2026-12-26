@@ -6,6 +6,7 @@
 - The reply is validated with pydantic. On an error the model gets the error text and tries again,
   up to MAX_REPAIRS times.
 - 429, 5xx, timeouts and dropped connections are retried with exponential backoff.
+- A reply that runs out of tokens before any JSON is tried once more with RETRY_MAX_TOKENS.
 - An empty change list means the request asks for nothing Seedsmith can do. That is a clear
   error, not a repair.
 
@@ -28,6 +29,9 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 MAX_PROMPT_CHARS = 500
 MAX_TOKENS = 1500  # reasoning models spend tokens before the JSON; 400 was too few in RealmWeaver
+# Eval run 20261226T193231Z: prompt c20 used all 1500 tokens on reasoning and returned no JSON.
+# Such a reply is tried once more with this budget.
+RETRY_MAX_TOKENS = 3000
 MAX_REPAIRS = 2    # first answer plus 2 repairs = at most 3 model replies
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
@@ -111,6 +115,7 @@ class Plan:
     cost_usd: Optional[float] = None  # as reported by OpenRouter
     calls: int = 0
     repairs: int = 0
+    token_retries: int = 0  # replies that ran out of tokens and were tried again with RETRY_MAX_TOKENS
     raw: List[str] = field(default_factory=list)
 
 
@@ -156,12 +161,12 @@ class Planner:
                              {"role": "user", "content": f"That JSON is invalid: {e}. Return the corrected JSON only."}]
         raise PlannerError("unreachable")
 
-    def _complete(self, messages: List[Dict[str, str]], plan: Plan) -> str:
+    def _complete(self, messages: List[Dict[str, str]], plan: Plan, max_tokens: int = MAX_TOKENS) -> str:
         body: Dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "temperature": 0,
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": max_tokens,
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": "change_spec", "strict": True, "schema": llm_json_schema()}},
             "reasoning": {"effort": "low"},  # ignored by models that do not reason
@@ -201,6 +206,9 @@ class Planner:
                 raise PlannerError(f"the model refused: {message['refusal']!r}")
             if not message.get("content"):
                 finish = choice.get("finish_reason")
+                if finish == "length" and max_tokens < RETRY_MAX_TOKENS:
+                    plan.token_retries += 1
+                    return self._complete(messages, plan, RETRY_MAX_TOKENS)
                 why = "ran out of tokens" if finish == "length" else f"returned no content (finish_reason {finish!r})"
                 raise PlannerError(f"the model {why}; {reasoning} reasoning tokens used")
             content: str = message["content"]
