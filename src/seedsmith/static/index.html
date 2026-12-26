@@ -38,6 +38,8 @@
   .tools button { margin: 0; padding: 4px 12px; }
   .tools label { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin: 0; }
   .tools input { width: auto; }
+  .tools button[aria-pressed="true"] { background: #2563eb; }
+  .warn { color: #b45309; font-weight: 600; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #999; }
   @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
 </style>
@@ -68,8 +70,14 @@
   <p id="error" class="error" role="alert"></p>
 
   <section id="map">
-    <h2>Original map</h2>
-    <p class="hint">The vanilla 1.21.1 world for this seed, computed in your browser with cubiomes. Drag to move, scroll or use the buttons to zoom. Structure dots are starts in an allowed biome; a few can still fail in game, which only the server check shows.</p>
+    <h2>Map</h2>
+    <p class="hint">The 1.21.1 world for this seed, computed in your browser with cubiomes. Drag to move, scroll or use the buttons to zoom. Structure dots are starts in an allowed biome; a few can still fail in game, which only the server check shows.</p>
+    <div class="tools" id="modes" hidden>
+      <button type="button" data-mode="original">Original</button>
+      <button type="button" data-mode="updated">With the pack</button>
+      <button type="button" data-mode="compare">Compare</button>
+      <span><span class="dot" style="background:#16a34a"></span> added <b style="color:#dc2626">✕</b> removed</span>
+    </div>
     <canvas id="mapcanvas" aria-label="Biome map with structure starts"></canvas>
     <div class="tools">
       <button id="zoomin" type="button" aria-label="Zoom in">+</button>
@@ -77,6 +85,7 @@
       <span id="layers"></span>
     </div>
     <p id="mapinfo" class="hint" aria-live="polite">Loading the map…</p>
+    <ul id="mapcounts" class="hint"></ul>
   </section>
 
   <section id="plan" hidden>
@@ -143,6 +152,11 @@ $("form").addEventListener("submit", async e => {
 });
 
 function showPlan(out, seed) {
+  if (view) {
+    if (view.seed !== BigInt(seed)) view.setSeed(BigInt(seed));
+    view.setChanges(out.map);
+  }
+  $("modes").hidden = !out.map || !Object.keys(out.map).some(k => k in SeedsmithMap.STRUCTURES);
   $("changes").replaceChildren(...out.spec.changes.map(c => Object.assign(document.createElement("li"), {textContent: describe(c)})));
   const link = $("download");
   link.download = `seedsmith-${seed}.zip`;
@@ -243,11 +257,16 @@ function seedChanged() {
   const parsed = SeedsmithMap.parseSeed($("seed").value);
   const text = $("seed").value.trim();
   $("seednum").textContent = parsed !== null && parsed.toString() !== text.replace(/^\+/, "") ? `Seed number: ${parsed}` : "";
-  if (view && parsed !== null && parsed !== view.seed) view.setSeed(parsed);
+  if (view && parsed !== null && parsed !== view.seed) {
+    view.changes = {}; view.mode = "original"; $("modes").hidden = true;  // a plan belongs to one seed
+    view.setSeed(parsed);
+  }
 }
 if (window.SeedsmithMap && window.Cubiomes) {
   Cubiomes().then(m => {
     view = new SeedsmithMap.MapView(m, $("mapcanvas"), $("mapinfo"));
+    view.onDraw = showCounts;
+    for (const b of $("modes").querySelectorAll("button")) b.onclick = () => view.setMode(b.dataset.mode);
     $("zoomin").onclick = () => view.zoomBy(-1);
     $("zoomout").onclick = () => view.zoomBy(1);
     $("layers").replaceChildren(...Object.entries(SeedsmithMap.STRUCTURES).map(([name, st]) => {
@@ -262,6 +281,23 @@ if (window.SeedsmithMap && window.Cubiomes) {
   }).catch(err => { $("mapinfo").textContent = "The map could not load: " + err; });
 } else {
   $("mapinfo").textContent = "The map files are missing. They are built by the Dockerfile.";
+}
+// per changed structure: how many starts in the view the pack removes, adds or keeps
+function showCounts(v) {
+  for (const b of $("modes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.mode === v.mode));
+  const items = Object.keys(v.changes).filter(name => v.counts[name]).map(name => {
+    const c = v.counts[name], label = SeedsmithMap.STRUCTURES[name].label;
+    const li = document.createElement("li");
+    if (v.mode !== "compare") { li.textContent = `${label}: ${c.kept} in view`; return li; }
+    li.textContent = `${label}: ${c.removed} removed, ${c.added} added, ${c.kept} kept in view.`;
+    if (c.removed + c.added === 0) {
+      const w = Object.assign(document.createElement("span"), {className: "warn",
+        textContent: " The pack changes no start in this view. Zoom out or move the map; if it stays at 0, the change may do nothing here."});
+      li.append(w);
+    }
+    return li;
+  });
+  $("mapcounts").replaceChildren(...items);
 }
 let seedTimer = null;
 $("seed").addEventListener("input", () => { clearTimeout(seedTimer); seedTimer = setTimeout(seedChanged, 400); });

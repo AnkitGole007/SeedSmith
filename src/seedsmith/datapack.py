@@ -61,10 +61,31 @@ def pack_files(spec: ChangeSpec, spawn: Optional[Tuple[int, int, int]] = None) -
     return files
 
 
+def map_changes(spec: ChangeSpec, files: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Per changed structure, what the page's map needs: the pack's placement, the added biomes, or remove"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for c in spec.changes:
+        if isinstance(c, SpawnBiome):
+            continue
+        if isinstance(c, Remove):
+            out[c.structure] = {"op": "remove"}
+        elif isinstance(c, Add):
+            out[c.structure] = {"op": "add", "biomes": list(c.biomes)}
+        else:
+            path = f"data/minecraft/worldgen/structure_set/{STRUCTURES[c.structure].structure_set}.json"
+            out[c.structure] = {"op": c.op, "placement": files[path]["placement"],
+                                **({"radius": c.radius} if isinstance(c, ClearRadius) else {})}
+    return out
+
+
 def build_zip(spec: ChangeSpec, spawn: Optional[Tuple[int, int, int]] = None) -> bytes:
+    return zip_files(pack_files(spec, spawn))
+
+
+def zip_files(files: Dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in sorted(pack_files(spec, spawn).items()):
+        for path, content in sorted(files.items()):
             text = content if isinstance(content, str) else json.dumps(content, indent=2) + "\n"
             # fixed timestamp, so the same spec gives the same bytes
             z.writestr(zipfile.ZipInfo(path, date_time=(2026, 1, 1, 0, 0, 0)), text)

@@ -204,3 +204,16 @@ def test_map_files_are_served_without_a_token(tmp_path):
     r = c.get("/map/cubiomes.wasm")
     assert r.status_code == 200 and r.headers["content-type"] == "application/wasm" and r.content == b"\0asm"
     assert c.get("/map/missing.js").status_code == 404
+
+
+def test_changes_return_what_the_map_needs():
+    planner = FakePlanner(changes=[{"op": "clear_radius", "structure": "village", "radius": 1000},
+                                   {"op": "respace", "structure": "ocean_monument", "spacing": 23, "separation": 4},
+                                   {"op": "add", "structure": "ancient_city", "biomes": ["minecraft:plains"]},
+                                   {"op": "remove", "structure": "buried_treasure"}])
+    m = client(planner=planner).post("/changes", json=BODY, headers=AUTH).json()["map"]
+    assert m["village"]["op"] == "clear_radius" and m["village"]["radius"] == 1000
+    assert (m["village"]["placement"]["spacing"], m["village"]["placement"]["separation"]) == (72, 17)  # DECISIONS.md
+    assert m["ocean_monument"]["placement"]["spacing"] == 23 and m["ocean_monument"]["placement"]["spread_type"] == "triangular"
+    assert m["ancient_city"] == {"op": "add", "biomes": ["minecraft:plains"]}
+    assert m["buried_treasure"] == {"op": "remove"}

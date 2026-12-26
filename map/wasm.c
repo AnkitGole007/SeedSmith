@@ -91,6 +91,17 @@ int map_biome_at(int x, int y, int z) { return getBiomeAt(&g, 1, x, y, z); }
 // cubiomes' own biome check for a vanilla start at block (x, z): the biome id it found, or 0
 int map_viable(int structure_type, int x, int z) { return isViableStructurePos(structure_type, &g, x, z, 0); }
 
+// Biome where 1.18+ checks a plains village start (the village_plains tag, which "add" extends):
+// the centre of the plains start piece, at the top of the world, as cubiomes' isViableStructurePos does
+int map_village_plains_biome(int x, int z)
+{
+    StructureVariant sv;
+    getVariant(&sv, Village, MC_1_21_1, world_seed, x, z, plains);
+    int64_t cx = x >> 4, cz = z >> 4;
+    return getBiomeAt(&g, 4, (int)((cx * 32 + 2 * sv.x + sv.sx - 1) / 2 >> 2), 319 >> 2,
+                      (int)((cz * 32 + 2 * sv.z + sv.sz - 1) / 2 >> 2));
+}
+
 const char *map_biome_name(int id) { return biome2str(MC_1_21_1, id); }
 
 // 0xRRGGBB colour of a biome, from cubiomes' default palette

@@ -14,7 +14,7 @@ WORKDIR /cubiomes
 RUN mkdir /out \
     && emcc -O2 -I. /map/wasm.c biomenoise.c biomes.c finders.c generator.c layers.c noise.c quadbase.c util.c -lm \
        -sMODULARIZE=1 -sEXPORT_NAME=Cubiomes -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web,node \
-       -sEXPORTED_FUNCTIONS=_map_set_seed,_map_starts,_map_biome_grid,_map_biome_at,_map_viable,_map_biome_name,_map_biome_color,_malloc,_free \
+       -sEXPORTED_FUNCTIONS=_map_set_seed,_map_starts,_map_biome_grid,_map_biome_at,_map_viable,_map_village_plains_biome,_map_biome_name,_map_biome_color,_malloc,_free \
        -sEXPORTED_RUNTIME_METHODS=UTF8ToString,HEAP32 \
        -o /out/cubiomes.js \
     && cp LICENSE /out/cubiomes-LICENSE.txt
