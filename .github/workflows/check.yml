@@ -1,0 +1,70 @@
+name: Server check
+
+# Runs a vanilla Java 1.21.1 server with a seed and an optional fixture datapack,
+# then reports /datapack list and /locate results. Started by hand for now.
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: World seed (integer)
+        default: "12345"
+      datapack:
+        description: Folder in fixtures/datapacks, empty for vanilla
+        default: ""
+      structures:
+        description: Comma-separated /locate targets
+        default: "#minecraft:village"
+      break_sha1:
+        description: Test only. Expect a wrong jar hash, so the job must fail
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Starting the server accepts the Minecraft EULA (https://aka.ms/MinecraftEULA).
+      # Approved by Ankit Gole on 2026-12-26, after reading the EULA.
+      MINECRAFT_EULA: "true"
+      SEED: ${{ inputs.seed }}
+      DATAPACK: ${{ inputs.datapack }}
+      STRUCTURES: ${{ inputs.structures }}
+      BREAK_SHA1: ${{ inputs.break_sha1 }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "21"
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Run the server check
+      run: |
+        extra=""
+        if [ "$BREAK_SHA1" = "true" ]; then extra="--break-sha1"; fi
+        python checker/check.py --seed "$SEED" --datapack "$DATAPACK" --structures "$STRUCTURES" --out report.json $extra
+
+    - name: Summary
+      if: always()
+      run: |
+        if [ -f report.json ]; then
+          { echo '```json'; cat report.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Upload the report and server log
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: check-${{ github.run_id }}
+        path: |
+          report.json
+          server/server.log
+        if-no-files-found: ignore

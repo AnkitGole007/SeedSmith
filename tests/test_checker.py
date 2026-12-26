@@ -1,0 +1,55 @@
+import hashlib
+import socket
+
+import pytest
+
+import check
+
+
+def test_parse_locate_found():
+    r = check.parse_locate("#minecraft:village",
+                           "The nearest #minecraft:village is at [-120, ~, 344] (366 blocks away)")
+    assert (r["found"], r["x"], r["z"], r["distance"]) == (True, -120, 344, 366)
+
+
+def test_parse_locate_not_found():
+    r = check.parse_locate("#minecraft:village", 'Could not find a structure of type "#minecraft:village" nearby')
+    assert r["found"] is False
+
+
+def test_parse_enabled_packs_ignores_available_line():
+    text = ("There are 2 data pack(s) enabled: [vanilla (built-in)], [file/no_villages (world)]"
+            "There are 1 data pack(s) available: [file/other (world)]")
+    assert check.parse_enabled_packs(text) == ["vanilla", "file/no_villages"]
+
+
+def test_wrong_sha1_fails():
+    data = b"jar bytes"
+    assert check.verify_sha1(data, hashlib.sha1(data).hexdigest())
+    with pytest.raises(SystemExit, match="SHA1 mismatch"):
+        check.verify_sha1(data, "0" * 40)
+
+
+def test_rcon_packet_round_trip():
+    a, b = socket.socketpair()
+    a.sendall(check.rcon_packet(7, 2, "locate structure #minecraft:village"))
+    assert check.read_packet(b) == (7, 2, "locate structure #minecraft:village")
+    a.close()
+    b.close()
+
+
+def test_refuses_without_eula(monkeypatch):
+    monkeypatch.delenv("MINECRAFT_EULA", raising=False)
+    with pytest.raises(SystemExit, match="MINECRAFT_EULA"):
+        check.main(["--seed", "12345"])
+
+
+@pytest.mark.parametrize("bad", ["../../src", "missing_pack"])
+def test_refuses_datapack_outside_fixtures(bad):
+    with pytest.raises(SystemExit, match="datapack must be"):
+        check.main(["--seed", "12345", "--datapack", bad])
+
+
+def test_refuses_bad_structure_id():
+    with pytest.raises(SystemExit, match="structures must be"):
+        check.main(["--seed", "12345", "--structures", "village; stop"])
