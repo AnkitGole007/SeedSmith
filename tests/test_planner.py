@@ -68,3 +68,10 @@ def test_429_is_retried():
 def test_no_key_fails_before_any_call():
     with pytest.raises(PlannerError, match="OPENROUTER_API_KEY"):
         Planner(api_key="").plan("x", seed=1)
+
+
+def test_clear_radius_reply_becomes_a_spec():
+    reply = {"changes": [{"op": "clear_radius", "structure": "village", "spacing": None, "separation": None,
+                          "biomes": None, "radius": 1000}]}
+    plan = fake_planner([json.dumps(reply)]).plan("no villages within 1000 blocks", seed=12345)
+    assert plan.spec.changes[0].model_dump() == {"structure": "village", "op": "clear_radius", "radius": 1000}

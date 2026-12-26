@@ -7,13 +7,16 @@ A change passes when:
     remove   vanilla finds the structure, the changed world does not
     add      the changed world finds it at a place where vanilla has none (a different nearest start)
     respace  the changed world finds it on a chunk the new grid predicts
+    clear_radius  no predicted start within the radius, and the server's nearest (from x 0, z 0)
+                  is outside it and on the new grid
 """
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from seedsmith.spec import STRUCTURES, Add, Change, ChangeSpec, Remove, Respace
+from seedsmith.spec import STRUCTURES, Add, Change, ChangeSpec, ClearRadius, Remove, Respace
 
 MASK48 = (1 << 48) - 1
 
@@ -61,6 +64,39 @@ def on_grid(seed: int, placement: Dict[str, Any], result: Dict[str, Any]) -> boo
     return potential_chunk(seed, placement, x // 16, z // 16) == (x // 16, z // 16)
 
 
+def starts_within(seed: int, placement: Dict[str, Any], radius: int) -> List[Tuple[int, int]]:
+    """Predicted start chunks whose locate position is within radius blocks of x 0, z 0"""
+    spacing = placement["spacing"]
+    off_x, _, off_z = placement.get("locate_offset", [0, 0, 0])
+    reach = radius // 16 + 2  # chunks, with a margin for the offset
+    regions = range(-reach // spacing - 1, reach // spacing + 1)
+    hits = []
+    for rx in regions:
+        for rz in regions:
+            cx, cz = potential_chunk(seed, placement, rx * spacing, rz * spacing)
+            if (cx * 16 + off_x) ** 2 + (cz * 16 + off_z) ** 2 <= radius ** 2:
+                hits.append((cx, cz))
+    return hits
+
+
+SALT_TRIES = 256  # ponytail: linear search, 3.8 s on this PC for a 4096-block village radius; add a spacing lower bound if Render is too slow
+
+
+def clear_radius_placement(seed: int, structure: str, radius: int) -> Dict[str, Any]:
+    """The smallest grid, from vanilla spacing up, with a salt that puts no start within radius.
+    Separation scales with spacing. Deterministic: the same inputs give the same placement."""
+    vanilla = STRUCTURES[structure].placement
+    spacing0, separation0, salt0 = vanilla["spacing"], vanilla["separation"], vanilla["salt"]
+    assert isinstance(spacing0, int) and isinstance(separation0, int) and isinstance(salt0, int)
+    for spacing in range(spacing0, 4097):
+        separation = min(spacing - 1, round(separation0 * spacing / spacing0))
+        for salt in range(salt0, salt0 + SALT_TRIES):
+            placement = {**vanilla, "spacing": spacing, "separation": separation, "salt": salt}
+            if not starts_within(seed, placement, radius):
+                return placement
+    raise ValueError(f"no placement keeps {structure} out of {radius} blocks")
+
+
 def find(report: Dict[str, Any], target: str) -> Optional[Dict[str, Any]]:
     return next((r for r in report["results"] if r["structure"] == target), None)
 
@@ -77,6 +113,15 @@ def judge_change(seed: int, change: Change, vanilla: Dict[str, Any], changed: Di
     elif isinstance(change, Add):
         ok = after["found"] and (not before["found"] or (before["x"], before["z"]) != (after["x"], after["z"]))
         reason = "new nearest start that vanilla does not have" if ok else "same nearest start as vanilla"
+    elif isinstance(change, ClearRadius):
+        placement = clear_radius_placement(seed, change.structure, change.radius)
+        dist = math.hypot(after["x"], after["z"]) if after["found"] else None
+        predicted_clear = not starts_within(seed, placement, change.radius)
+        ok = predicted_clear and (dist is None or (dist > change.radius and on_grid(seed, placement, after)))
+        out.update(placement=placement, changed_distance=dist,
+                   vanilla_distance=math.hypot(before["x"], before["z"]) if before["found"] else None)
+        reason = (f"no predicted start within {change.radius} blocks; nearest found at {dist and round(dist)}"
+                  if ok else f"a start within {change.radius} blocks, or found off the new grid")
     else:
         assert isinstance(change, Respace)
         new = {**s.placement, "spacing": change.spacing, "separation": change.separation}

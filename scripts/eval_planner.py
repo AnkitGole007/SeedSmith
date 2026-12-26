@@ -7,7 +7,7 @@ For each prompt it records:
   PlannerError counts as invalid.
 - gold: the outcome matches the expected one. Same (op, structure) pairs; respace in the right
   direction against vanilla spacing; add includes the expected biomes; decline prompts decline.
-  Prompts with "gold": null are not scored.
+  clear_radius needs the same radius. Prompts with "gold": null are not scored.
 - latency, tokens and the cost OpenRouter reports.
 
 Each run writes evals/results/<UTC timestamp>.json with every raw reply, and appends one line
@@ -49,6 +49,8 @@ def gold_mismatch(spec: Optional[ChangeSpec], gold: Dict[str, Any]) -> Optional[
             spacing = getattr(c, "spacing")
             if (spacing < vanilla) != g["denser"] or spacing == vanilla:
                 return f"{g['structure']} spacing {spacing} vs vanilla {vanilla}, wanted denser={g['denser']}"
+        if g["op"] == "clear_radius" and getattr(c, "radius") != g["radius"]:
+            return f"{g['structure']} radius {getattr(c, 'radius')}, wanted {g['radius']}"
         if g["op"] == "add":
             missing = set(g["biomes_include"]) - set(getattr(c, "biomes"))
             if missing:

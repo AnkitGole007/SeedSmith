@@ -9,7 +9,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict
 
-from seedsmith.spec import STRUCTURE_SET_ENTRIES, STRUCTURES, Add, ChangeSpec, Remove, Respace
+from seedsmith.spec import STRUCTURE_SET_ENTRIES, STRUCTURES, Add, ChangeSpec, ClearRadius, Remove, Respace
+from seedsmith.verify import clear_radius_placement
 
 # Data pack format for Java Edition 1.21.1. Source: version.json inside the 1.21.1 server jar,
 # "pack_version": {"resource": 34, "data": 48}, read 2026-12-26. CI run 51987022828 loaded a
@@ -30,9 +31,14 @@ def pack_files(spec: ChangeSpec) -> Dict[str, Any]:
                 files[f"{tags}/{tag}.json"] = {"replace": True, "values": []}
         elif isinstance(change, Add):
             files[f"{tags}/{s.add_tag}.json"] = {"replace": False, "values": list(change.biomes)}
-        elif isinstance(change, Respace):
+        else:
+            if isinstance(change, ClearRadius):
+                placement = clear_radius_placement(spec.seed, change.structure, change.radius)
+            else:
+                assert isinstance(change, Respace)
+                placement = {**s.placement, "spacing": change.spacing, "separation": change.separation}
             files[f"data/minecraft/worldgen/structure_set/{s.structure_set}.json"] = {
-                "placement": {**s.placement, "spacing": change.spacing, "separation": change.separation},
+                "placement": placement,
                 "structures": [{"structure": e, "weight": 1} for e in STRUCTURE_SET_ENTRIES[change.structure]],
             }
     return files

@@ -1,0 +1,4 @@
+{
+  "seed": 12345,
+  "changes": [{"op": "clear_radius", "structure": "village", "radius": 1000}]
+}

@@ -45,10 +45,14 @@ SYSTEM_PROMPT = f"""You turn a Minecraft Java 1.21.1 player's request into struc
 Return only a JSON object that matches the schema. Rules:
 - Structures you can change: village, ancient_city, buried_treasure, ocean_monument.
 - Operations, at most one per structure:
-  - remove: the structure never generates. Set spacing, separation and biomes to null.
+  - remove: the structure never generates.
   - respace: a new placement grid in chunks. One start per spacing x spacing region, at least
-    separation chunks apart. separation must be less than spacing. Set biomes to null.
-  - add: the structure can also start in the listed overworld biomes. Set spacing and separation to null.
+    separation chunks apart. separation must be less than spacing.
+  - add: the structure can also start in the listed overworld biomes.
+  - clear_radius: no start within radius blocks of spawn (x 0, z 0), for requests like "no villages
+    within 1000 blocks". Only village, ancient_city and ocean_monument. The structure gets rarer
+    everywhere as a side effect.
+  Set every field an op does not use to null.
 - Vanilla placement (chunks):
 {_vanilla_table()}
 - "N times as common" means divide vanilla spacing and separation by the square root of N.
@@ -64,13 +68,14 @@ def llm_json_schema() -> Dict[str, Any]:
     change = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["op", "structure", "spacing", "separation", "biomes"],
+        "required": ["op", "structure", "spacing", "separation", "biomes", "radius"],
         "properties": {
-            "op": {"type": "string", "enum": ["remove", "respace", "add"]},
+            "op": {"type": "string", "enum": ["remove", "respace", "add", "clear_radius"]},
             "structure": {"type": "string", "enum": list(STRUCTURES)},
             "spacing": {"type": ["integer", "null"]},
             "separation": {"type": ["integer", "null"]},
             "biomes": {"type": ["array", "null"], "items": {"type": "string", "enum": sorted(OVERWORLD_BIOMES)}},
+            "radius": {"type": ["integer", "null"]},
         },
     }
     return {"type": "object", "additionalProperties": False, "required": ["changes"],
@@ -79,7 +84,7 @@ def llm_json_schema() -> Dict[str, Any]:
 
 def to_spec(reply: Dict[str, Any], seed: int) -> ChangeSpec:
     """Keep only the fields each op uses, then validate"""
-    keep = {"remove": (), "respace": ("spacing", "separation"), "add": ("biomes",)}
+    keep = {"remove": (), "respace": ("spacing", "separation"), "add": ("biomes",), "clear_radius": ("radius",)}
     changes = []
     for c in reply["changes"]:
         changes.append({"op": c.get("op"), "structure": c.get("structure"),

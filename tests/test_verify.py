@@ -1,5 +1,5 @@
 from seedsmith.spec import STRUCTURES, ChangeSpec
-from seedsmith.verify import JavaRandom, judge_change, on_grid, potential_chunk
+from seedsmith.verify import JavaRandom, clear_radius_placement, judge_change, on_grid, potential_chunk, starts_within
 
 VILLAGE = STRUCTURES["village"].placement
 
@@ -43,3 +43,25 @@ def test_respace_needs_the_new_grid():
     rs = change(op="respace", structure="village", spacing=34, separation=8)  # same grid as vanilla
     assert judge_change(12345, rs, report(True), report(True, -144, -832))["pass"]
     assert not judge_change(12345, rs, report(True), report(True, -160, -832))["pass"]
+
+
+def test_starts_within_sees_the_vanilla_village():
+    assert (-9, -52) in starts_within(12345, VILLAGE, 1000)
+    assert (-9, -52) not in starts_within(12345, VILLAGE, 800)
+
+
+def test_clear_radius_placement_clears_and_is_stable():
+    p = clear_radius_placement(12345, "village", 1000)
+    assert starts_within(12345, p, 1000) == []
+    assert p == clear_radius_placement(12345, "village", 1000)
+    assert clear_radius_placement(12345, "village", 300) == VILLAGE  # vanilla grid is already clear
+
+
+def test_judge_clear_radius():
+    clear = change(op="clear_radius", structure="village", radius=1000)
+    p = clear_radius_placement(12345, "village", 1000)
+    # a start the new grid predicts, outside the radius
+    far = next((cx * 16, cz * 16) for cx, cz in [potential_chunk(12345, p, rx * p["spacing"], 0)
+                                                  for rx in range(1, 10)] if (cx * 16) ** 2 + (cz * 16) ** 2 > 1000 ** 2)
+    assert judge_change(12345, clear, report(True, -144, -832), report(True, *far))["pass"]
+    assert not judge_change(12345, clear, report(True, -144, -832), report(True, -144, -832))["pass"]

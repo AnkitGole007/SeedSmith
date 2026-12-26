@@ -99,7 +99,20 @@ class Add(_Change):
         return biomes
 
 
-Change = Annotated[Union[Remove, Respace, Add], Field(discriminator="op")]
+class ClearRadius(_Change):
+    """No start of the structure within radius blocks of x 0, z 0. The builder widens the grid and
+    picks a salt so no predicted start chunk falls inside, so the structure gets rarer everywhere."""
+    op: Literal["clear_radius"]
+    radius: int = Field(ge=16, le=4096)
+
+    @model_validator(mode="after")
+    def has_a_grid(self) -> "ClearRadius":
+        if self.structure == "buried_treasure":
+            raise ValueError("buried_treasure can start in any chunk, so clear_radius cannot work. Use remove")
+        return self
+
+
+Change = Annotated[Union[Remove, Respace, Add, ClearRadius], Field(discriminator="op")]
 
 
 class ChangeSpec(BaseModel):

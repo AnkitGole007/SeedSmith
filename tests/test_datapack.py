@@ -71,3 +71,16 @@ def test_same_spec_same_bytes():
 @pytest.mark.parametrize("path", sorted(SPECS.glob("*.json")), ids=lambda p: p.name)
 def test_fixture_specs_are_valid(path):
     assert unzip(build_zip(ChangeSpec.model_validate_json(path.read_text())))
+
+
+def test_clear_radius_rejects_buried_treasure():
+    with pytest.raises(ValidationError, match="Use remove"):
+        spec({"op": "clear_radius", "structure": "buried_treasure", "radius": 500})
+
+
+def test_clear_radius_writes_a_grid_with_no_start_inside():
+    from seedsmith.verify import starts_within
+    files = unzip(build_zip(spec({"op": "clear_radius", "structure": "village", "radius": 1000})))
+    placement = files["data/minecraft/worldgen/structure_set/villages.json"]["placement"]
+    assert placement["spacing"] > 34
+    assert starts_within(12345, placement, 1000) == []

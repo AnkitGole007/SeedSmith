@@ -202,7 +202,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             results = []
             for s in structures:
                 t = time.monotonic()
-                r = parse_locate(s, rcon.command(f"locate structure {s}"))
+                # from x 0, z 0, not world spawn, so distances match clear_radius in seedsmith.verify
+                r = parse_locate(s, rcon.command(f"execute positioned 0 0 0 run locate structure {s}"))
                 r["seconds"] = round(time.monotonic() - t, 1)
                 results.append(r)
             rcon.command("stop")
