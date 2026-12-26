@@ -1,4 +1,0 @@
-{
-  "seed": 12345,
-  "changes": [{"op": "add", "structure": "village", "biomes": ["minecraft:forest", "minecraft:birch_forest", "minecraft:flower_forest"]}]
-}
