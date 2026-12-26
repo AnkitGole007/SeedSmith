@@ -1,5 +1,6 @@
 from seedsmith.spec import STRUCTURES, ChangeSpec
-from seedsmith.verify import JavaRandom, clear_radius_placement, judge_change, on_grid, potential_chunk, starts_within
+from seedsmith.verify import (JavaRandom, clear_radius_placement, judge_change, on_grid, points, potential_chunk,
+                              starts_within)
 
 VILLAGE = STRUCTURES["village"].placement
 
@@ -65,3 +66,13 @@ def test_judge_clear_radius():
                                                   for rx in range(1, 10)] if (cx * 16) ** 2 + (cz * 16) ** 2 > 1000 ** 2)
     assert judge_change(12345, clear, report(True, -144, -832), report(True, *far))["pass"]
     assert not judge_change(12345, clear, report(True, -144, -832), report(True, -144, -832))["pass"]
+
+
+
+def test_points_merges_origin_and_probes_without_repeats():
+    rep = {"results": [{"structure": "#minecraft:village", "found": True, "x": 1, "z": 2}],
+           "probes": [{"structure": "#minecraft:village", "found": True, "x": 1, "z": 2, "from": [9, 9]},
+                      {"structure": "#minecraft:village", "found": True, "x": 5, "z": 6, "from": [9, 9]},
+                      {"structure": "#minecraft:village", "found": False, "from": [0, 9]},
+                      {"structure": "minecraft:monument", "found": True, "x": 7, "z": 7, "from": [9, 9]}]}
+    assert points(rep, "#minecraft:village") == [[1, 2], [5, 6]]

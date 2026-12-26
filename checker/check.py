@@ -155,6 +155,14 @@ def wait_ready(log: Path, proc: "subprocess.Popen[bytes]") -> float:
     raise SystemExit(f"server not ready after {READY_TIMEOUT_S} s")
 
 
+def probe_points(distance: int) -> List[tuple[int, int]]:
+    """8 points on a square ring around x 0, z 0; none when distance is 0"""
+    if distance <= 0:
+        return []
+    d = distance
+    return [(x, z) for x in (-d, 0, d) for z in (-d, 0, d) if (x, z) != (0, 0)]
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--seed", required=True)
@@ -162,6 +170,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--structures", default="#minecraft:village", help="comma-separated /locate targets")
     p.add_argument("--workdir", default="server")
     p.add_argument("--out", default="report.json")
+    p.add_argument("--probe-distance", type=int, default=0,
+                   help="also /locate from 8 points this many blocks from x 0, z 0, for the preview plot")
     p.add_argument("--break-sha1", action="store_true", help="test only: expect a wrong hash, the run must fail")
     args = p.parse_args(argv)
 
@@ -206,6 +216,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 r = parse_locate(s, rcon.command(f"execute positioned 0 0 0 run locate structure {s}"))
                 r["seconds"] = round(time.monotonic() - t, 1)
                 results.append(r)
+            probes = []
+            for px, pz in probe_points(args.probe_distance):
+                for s in structures:
+                    r = parse_locate(s, rcon.command(f"execute positioned {px} 0 {pz} run locate structure {s}"))
+                    probes.append({**r, "from": [px, pz]})
             rcon.command("stop")
             rcon.close()
             proc.wait(timeout=120)
@@ -217,7 +232,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "version": VERSION, "seed": args.seed, "server_jar_sha1": sha1,
         "datapack": datapack.name if datapack else None,
         "datapacks_enabled": parse_enabled_packs(packs_raw), "datapack_list_raw": packs_raw,
-        "results": results, "server_ready_s": ready_s,
+        "results": results, "probes": probes, "server_ready_s": ready_s,
         "total_s": round(time.monotonic() - total_start, 1),
     }
     Path(args.out).write_text(json.dumps(report, indent=2) + "\n")

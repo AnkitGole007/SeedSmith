@@ -65,3 +65,9 @@ def test_refuses_datapack_outside_fixtures(bad):
 def test_refuses_bad_structure_id():
     with pytest.raises(SystemExit, match="structures must be"):
         check.main(["--seed", "12345", "--structures", "village; stop"])
+
+
+def test_probe_points_ring():
+    assert check.probe_points(0) == []
+    pts = check.probe_points(1500)
+    assert len(pts) == 8 and (0, 0) not in pts and (1500, -1500) in pts

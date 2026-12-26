@@ -97,6 +97,15 @@ def clear_radius_placement(seed: int, structure: str, radius: int) -> Dict[str, 
     raise ValueError(f"no placement keeps {structure} out of {radius} blocks")
 
 
+def points(report: Dict[str, Any], target: str) -> List[List[int]]:
+    """Every distinct start /locate found for the target, from x 0, z 0 and from the probes, for the plot"""
+    seen: List[List[int]] = []
+    for r in report["results"] + report.get("probes", []):
+        if r["structure"] == target and r["found"] and [r["x"], r["z"]] not in seen:
+            seen.append([r["x"], r["z"]])
+    return seen
+
+
 def find(report: Dict[str, Any], target: str) -> Optional[Dict[str, Any]]:
     return next((r for r in report["results"] if r["structure"] == target), None)
 
@@ -104,7 +113,8 @@ def find(report: Dict[str, Any], target: str) -> Optional[Dict[str, Any]]:
 def judge_change(seed: int, change: Change, vanilla: Dict[str, Any], changed: Dict[str, Any]) -> Dict[str, Any]:
     s = STRUCTURES[change.structure]
     before, after = find(vanilla, s.locate), find(changed, s.locate)
-    out: Dict[str, Any] = {"change": change.model_dump(), "vanilla": before, "changed": after}
+    out: Dict[str, Any] = {"change": change.model_dump(), "vanilla": before, "changed": after,
+                           "points": {"vanilla": points(vanilla, s.locate), "changed": points(changed, s.locate)}}
     if before is None or after is None:
         return {**out, "pass": False, "reason": f"no /locate result for {s.locate}"}
     if isinstance(change, Remove):

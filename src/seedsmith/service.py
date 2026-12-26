@@ -1,5 +1,6 @@
 """HTTP API for Seedsmith.
 
+    GET  /                   -> the page (static/index.html), no token
     GET  /healthz            -> liveness and settings, no token
     POST /changes            {"request": "...", "seed": 12345}
                              -> ChangeSpec, datapack zip (base64) and a started server check
@@ -26,7 +27,10 @@ from collections import OrderedDict, deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, Optional
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from seedsmith.datapack import build_zip
@@ -36,6 +40,7 @@ from seedsmith.planner import MAX_PROMPT_CHARS, NothingToChange, Planner, Planne
 logger = logging.getLogger(__name__)
 
 UNKNOWN_COST_USD = 0.001  # counted when the provider reports no cost; above every measured request
+PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 MAX_CACHED_CHECKS = 200   # ponytail: finished verdicts cached in memory, lost on restart; GitHub keeps the source
 
 
@@ -87,6 +92,10 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
                 raise HTTPException(status_code=429, detail=f"rate limit of {rate_limit} requests per minute",
                                     headers={"Retry-After": "60"})
             recent_calls.append(now)
+
+    @app.get("/", include_in_schema=False)
+    def page() -> FileResponse:
+        return FileResponse(PAGE, media_type="text/html")
 
     @app.get("/healthz")
     def healthz() -> Dict[str, Any]:

@@ -81,11 +81,11 @@ jobs:
 
     - name: Vanilla run
       if: env.SPEC_FILE != ''
-      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --workdir server-vanilla --out vanilla.json
+      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --probe-distance 1500 --workdir server-vanilla --out vanilla.json
 
     - name: Changed run
       if: env.SPEC_FILE != ''
-      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --datapack build/pack.zip --workdir server-changed --out changed.json
+      run: python checker/check.py --seed "$SPEC_SEED" --structures "$SPEC_STRUCTURES" --datapack build/pack.zip --probe-distance 1500 --workdir server-changed --out changed.json
 
     - name: Judge each change
       if: env.SPEC_FILE != ''

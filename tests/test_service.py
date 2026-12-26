@@ -51,6 +51,12 @@ def client(planner=None, github=None, **kwargs) -> TestClient:
                                     "github": github or FakeGitHub(), **kwargs}))
 
 
+def test_page_is_html_without_a_token():
+    r = client().get("/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "<title>Seedsmith</title>" in r.text
+
+
 def test_healthz_needs_no_token():
     r = client().get("/healthz")
     assert r.status_code == 200
