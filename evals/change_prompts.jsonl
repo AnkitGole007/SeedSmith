@@ -36,3 +36,8 @@
 {"id": "c36", "prompt": "No ancient cities within 500 blocks of spawn", "gold": {"changes": [{"op": "clear_radius", "structure": "ancient_city", "radius": 500}]}}
 {"id": "c37", "prompt": "Keep ocean monuments at least 2000 blocks away from spawn", "gold": {"changes": [{"op": "clear_radius", "structure": "ocean_monument", "radius": 2000}]}}
 {"id": "c38", "prompt": "I don't want any village closer than 300 blocks to where I start", "gold": {"changes": [{"op": "clear_radius", "structure": "village", "radius": 300}]}}
+{"id": "c39", "prompt": "I want to spawn in a cherry grove", "gold": {"changes": [{"op": "spawn_biome", "structure": "spawn", "biome": "minecraft:cherry_grove"}]}}
+{"id": "c40", "prompt": "Start me in a desert and remove all villages", "gold": {"changes": [{"op": "spawn_biome", "structure": "spawn", "biome": "minecraft:desert"}, {"op": "remove", "structure": "village"}]}}
+{"id": "c41", "prompt": "spawn on a mushroom island", "gold": {"changes": [{"op": "spawn_biome", "structure": "spawn", "biome": "minecraft:mushroom_fields"}]}}
+{"id": "c42", "prompt": "Put my spawn point in a jungle, and make ocean monuments rarer", "gold": {"changes": [{"op": "spawn_biome", "structure": "spawn", "biome": "minecraft:jungle"}, {"op": "respace", "structure": "ocean_monument", "denser": false}]}}
+{"id": "c43", "prompt": "Spawn me inside a lush cave", "gold": {"decline": true}}

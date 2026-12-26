@@ -19,6 +19,9 @@ old_growth_spruce_taiga flower_forest birch_forest dark_forest savanna_plateau s
 wooded_badlands jagged_peaks stony_peaks frozen_river river ice_spikes old_growth_pine_taiga sunflower_plains
 old_growth_birch_forest sparse_jungle bamboo_jungle eroded_badlands windswept_savanna cherry_grove frozen_peaks
 dripstone_caves lush_caves deep_dark""".split())
+# Biomes that reach the surface. A local run on seed 12345 found all 50 with /locate biome from spawn
+# (PROGRESS.md, 2026-12-26). The 3 cave biomes have no surface climate entries.
+SURFACE_BIOMES = OVERWORLD_BIOMES - {"minecraft:dripstone_caves", "minecraft:lush_caves", "minecraft:deep_dark"}
 
 
 class Structure(BaseModel):
@@ -112,7 +115,26 @@ class ClearRadius(_Change):
         return self
 
 
-Change = Annotated[Union[Remove, Respace, Add, ClearRadius], Field(discriminator="op")]
+class SpawnBiome(BaseModel):
+    """World spawn moves into this surface biome, the nearest one /locate biome finds from vanilla spawn.
+    The pack sets it once with setworldspawn; the server check finds the coordinates."""
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["spawn_biome"]
+    biome: str
+
+    @property
+    def structure(self) -> str:
+        return "spawn"  # so one_change_per_structure allows one spawn_biome per spec
+
+    @field_validator("biome")
+    @classmethod
+    def surface_biome(cls, biome: str) -> str:
+        if biome not in SURFACE_BIOMES:
+            raise ValueError(f"not a 1.21.1 surface biome: {biome}")
+        return biome
+
+
+Change = Annotated[Union[Remove, Respace, Add, ClearRadius, SpawnBiome], Field(discriminator="op")]
 
 
 class ChangeSpec(BaseModel):

@@ -1,4 +1,6 @@
+import gzip
 import hashlib
+import struct
 import socket
 
 import pytest
@@ -71,3 +73,24 @@ def test_probe_points_ring():
     assert check.probe_points(0) == []
     pts = check.probe_points(1500)
     assert len(pts) == 8 and (0, 0) not in pts and (1500, -1500) in pts
+
+
+def test_parse_locate_biome_with_height():
+    # exact text from the local spike, 2026-12-26 (1.21.1, seed 12345)
+    r = check.parse_locate("minecraft:cherry_grove", "The nearest minecraft:cherry_grove is at [-416, 144, 768] (949 blocks away)")
+    assert (r["found"], r["x"], r["y"], r["z"], r["distance"]) == (True, -416, 144, 768, 949)
+
+
+def test_parse_locate_biome_not_found():
+    r = check.parse_locate("minecraft:mushroom_fields",
+                           'Could not find a biome of type "minecraft:mushroom_fields" within reasonable distance')
+    assert r["found"] is False
+
+
+def test_level_spawn_reads_the_int_tags(tmp_path):
+    def int_tag(name: bytes, v: int) -> bytes:
+        return b"\x03" + struct.pack(">H", len(name)) + name + struct.pack(">i", v)
+
+    nbt = b"\x0a\x00\x00\x0a\x00\x04Data" + int_tag(b"SpawnX", -416) + int_tag(b"SpawnY", 144) + int_tag(b"SpawnZ", 768) + b"\x00\x00"
+    (tmp_path / "level.dat").write_bytes(gzip.compress(nbt))
+    assert check.level_spawn(tmp_path) == [-416, 144, 768]

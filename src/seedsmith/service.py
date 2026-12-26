@@ -3,7 +3,9 @@
     GET  /                   -> the page (static/index.html), no token
     GET  /healthz            -> liveness and settings, no token
     POST /changes            {"request": "...", "seed": 12345}
-                             -> ChangeSpec, datapack zip (base64) and a started server check
+                             -> ChangeSpec, datapack zip (base64) and a started server check.
+                                A spawn_biome plan has zip_base64 null: its pack comes with the verdict
+                                (pack_base64), because only the check finds the spawn coordinates.
     GET  /checks/{id}        -> queued, running, passed, failed or error, with the verdict when done
 
 Guards, all set by environment variables:
@@ -36,6 +38,7 @@ from pydantic import BaseModel, Field
 from seedsmith.datapack import build_zip
 from seedsmith.github import CHECK_ID, GitHub, GitHubError
 from seedsmith.planner import MAX_PROMPT_CHARS, NothingToChange, Planner, PlannerError
+from seedsmith.spec import SpawnBiome
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +129,10 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
             raise HTTPException(status_code=502, detail=f"planning failed: {e}")
         add_spend(plan.cost_usd)
         try:
-            pack = build_zip(plan.spec)
+            pack = build_zip(plan.spec)  # also for spawn_biome plans: a clear_radius error shows here, not in CI
         except ValueError as e:  # clear_radius found no placement
             raise HTTPException(status_code=422, detail=str(e))
+        pack_now = not any(isinstance(c, SpawnBiome) for c in plan.spec.changes)
         check_id = uuid.uuid4().hex
         check: Dict[str, Any] = {"id": check_id, "url": f"/checks/{check_id}"}
         try:
@@ -140,7 +144,8 @@ def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[
         logger.info("change %s: %d change(s), model=%s cost=%s check=%s", check_id, len(plan.spec.changes),
                     plan.model, plan.cost_usd, check["status"])
         return {"request": body.request, "spec": plan.spec.model_dump(), "check": check,
-                "zip_base64": base64.b64encode(pack).decode("ascii"), "zip_bytes": len(pack),
+                "zip_base64": base64.b64encode(pack).decode("ascii") if pack_now else None,
+                "zip_bytes": len(pack) if pack_now else None,
                 "plan": {"model": plan.model, "latency_s": plan.latency_s, "repairs": plan.repairs,
                          "token_retries": plan.token_retries, "cost_usd": plan.cost_usd},
                 "total_s": round(time.perf_counter() - start, 3)}

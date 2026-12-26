@@ -7,6 +7,7 @@ found again without any state in the service, which Render loses on every sleep.
 Settings: GITHUB_TOKEN (fine-grained, actions read and write on this repo only) and
 GITHUB_REPO (default below).
 """
+import base64
 import io
 import json
 import os
@@ -69,6 +70,8 @@ class GitHub:
             if "verdict.json" not in z.namelist():
                 return None
             result: Dict[str, Any] = json.loads(z.read("verdict.json"))
+            if "build/pack.zip" in z.namelist():  # a spawn_biome pack is complete only after the check
+                result["pack_base64"] = base64.b64encode(z.read("build/pack.zip")).decode("ascii")
             return result
 
     def status(self, check_id: str, now: Optional[datetime] = None) -> Dict[str, Any]:

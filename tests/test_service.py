@@ -21,13 +21,14 @@ CHECK = "0123456789abcdef0123456789abcdef"
 class FakePlanner:
     api_key, model = "k", "fake-model"
 
-    def __init__(self, error: Exception = None):
+    def __init__(self, error: Exception = None, changes=None):
         self.error = error
+        self.changes = changes or [{"op": "remove", "structure": "village"}]
 
     def plan(self, request, seed):
         if self.error:
             raise self.error
-        spec = ChangeSpec.model_validate({"seed": seed, "changes": [{"op": "remove", "structure": "village"}]})
+        spec = ChangeSpec.model_validate({"seed": seed, "changes": self.changes})
         return Plan(spec=spec, model=self.model, latency_s=0.1, cost_usd=0.0001)
 
 
@@ -120,7 +121,7 @@ def test_bad_check_id_is_404():
 
 # --- seedsmith.github against a fake GitHub API
 
-def fake_github(runs, artifacts=None, verdict=None):
+def fake_github(runs, artifacts=None, verdict=None, pack=None):
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/runs"):
@@ -131,6 +132,8 @@ def fake_github(runs, artifacts=None, verdict=None):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("verdict.json", json.dumps(verdict))
+                if pack is not None:
+                    z.writestr("build/pack.zip", pack)
             return httpx.Response(200, content=buf.getvalue())
         return httpx.Response(404)
 
@@ -177,3 +180,19 @@ def test_github_http_error_is_raised_not_swallowed():
         raise AssertionError("expected GitHubError")
     except GitHubError as e:
         assert "403" in str(e)
+
+
+def test_spawn_plan_has_no_zip_until_the_check():
+    planner = FakePlanner(changes=[{"op": "spawn_biome", "biome": "minecraft:cherry_grove"},
+                                   {"op": "remove", "structure": "village"}])
+    gh = FakeGitHub()
+    out = client(planner=planner, github=gh).post("/changes", json=BODY, headers=AUTH).json()
+    assert out["zip_base64"] is None and out["zip_bytes"] is None
+    assert out["check"]["status"] == "started"
+    assert gh.started[0][1]["changes"][0] == {"op": "spawn_biome", "biome": "minecraft:cherry_grove"}
+
+
+def test_verdict_carries_the_pack_from_the_artifact():
+    gh = fake_github([run()], [{"id": 3, "name": "check-7"}], {"pass": True, "changes": []}, pack=b"PK-bytes")
+    out = gh.status(CHECK)
+    assert base64.b64decode(out["verdict"]["pack_base64"]) == b"PK-bytes"

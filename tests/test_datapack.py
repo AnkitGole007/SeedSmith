@@ -84,3 +84,42 @@ def test_clear_radius_writes_a_grid_with_no_start_inside():
     placement = files["data/minecraft/worldgen/structure_set/villages.json"]["placement"]
     assert placement["spacing"] > 34
     assert starts_within(12345, placement, 1000) == []
+
+
+SPAWN = {"op": "spawn_biome", "biome": "minecraft:cherry_grove"}
+
+
+def files(data: bytes) -> dict:
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return {n: z.read(n).decode() for n in z.namelist()}
+
+
+@pytest.mark.parametrize("bad, match", [
+    ({"op": "spawn_biome", "biome": "minecraft:deep_dark"}, "surface"),
+    ({"op": "spawn_biome", "biome": "minecraft:nether_wastes"}, "surface"),
+    ({"op": "spawn_biome", "biome": "minecraft:desert", "structure": "village"}, "Extra inputs"),
+])
+def test_invalid_spawn_rejected(bad, match):
+    with pytest.raises(ValidationError, match=match):
+        spec(bad)
+
+
+def test_two_spawn_biomes_rejected():
+    with pytest.raises(ValidationError, match="repeated"):
+        spec(SPAWN, {"op": "spawn_biome", "biome": "minecraft:desert"})
+
+
+def test_spawn_without_coordinates_builds_structures_only():
+    names = files(build_zip(spec(SPAWN, {"op": "remove", "structure": "village"})))
+    assert not any("function" in n for n in names)
+    assert any("village_plains" in n for n in names)
+
+
+def test_spawn_function_sets_spawn_once():
+    f = files(build_zip(spec(SPAWN), spawn=(-416, 144, 768)))
+    assert json.loads(f["data/minecraft/tags/function/load.json"]) == {"values": ["seedsmith:spawn"]}
+    lines = f["data/seedsmith/function/spawn.mcfunction"].splitlines()
+    # the setworldspawn line must be guarded by the flag, and the flag set after it
+    assert lines == ["scoreboard objectives add seedsmith dummy",
+                     "execute unless score #spawn seedsmith matches 1 run setworldspawn -416 144 768",
+                     "scoreboard players set #spawn seedsmith 1"]

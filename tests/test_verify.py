@@ -1,3 +1,5 @@
+import json
+
 from seedsmith.spec import STRUCTURES, ChangeSpec
 from seedsmith.verify import (JavaRandom, clear_radius_placement, judge_change, on_grid, points, potential_chunk,
                               starts_within)
@@ -76,3 +78,30 @@ def test_points_merges_origin_and_probes_without_repeats():
                       {"structure": "#minecraft:village", "found": False, "from": [0, 9]},
                       {"structure": "minecraft:monument", "found": True, "x": 7, "z": 7, "from": [9, 9]}]}
     assert points(rep, "#minecraft:village") == [[1, 2], [5, 6]]
+
+
+def biome_report(found: bool, distance: int = 0) -> dict:
+    return {"results": [], "datapacks_enabled": [], "spawn": [0, 64, 0],
+            "biome": {"structure": "minecraft:cherry_grove", "found": found, "x": -416, "y": 144, "z": 768,
+                      "distance": distance}}
+
+
+def test_judge_spawn_biome():
+    c = change(op="spawn_biome", biome="minecraft:cherry_grove")
+    moved = judge_change(12345, c, biome_report(True, 949), biome_report(True, 0))
+    assert moved["pass"] and "949" in moved["reason"]
+    assert not judge_change(12345, c, biome_report(True, 949), biome_report(True, 949))["pass"]
+    assert not judge_change(12345, c, biome_report(True, 949), biome_report(True, 17))["pass"]
+    assert judge_change(12345, c, biome_report(True, 949), biome_report(True, 16))["pass"]
+    assert not judge_change(12345, c, biome_report(False), biome_report(False))["pass"]
+    already = judge_change(12345, c, biome_report(True, 0), biome_report(True, 0))
+    assert already["pass"] and "already" in already["reason"]
+
+
+def test_plan_lines_for_a_spawn_spec(tmp_path, capsys):
+    from seedsmith.verify import main
+    f = tmp_path / "spec.json"
+    f.write_text(json.dumps({"seed": 1, "changes": [{"op": "spawn_biome", "biome": "minecraft:desert"},
+                                                    {"op": "remove", "structure": "village"}]}))
+    assert main(["plan", str(f)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["SEED=1", "STRUCTURES=#minecraft:village", "BIOME=minecraft:desert"]

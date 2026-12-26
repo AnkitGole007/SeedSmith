@@ -98,3 +98,16 @@ def test_out_of_tokens_twice_fails():
 
     with pytest.raises(PlannerError, match="ran out of tokens"):
         Planner(api_key="t", client=httpx.Client(transport=httpx.MockTransport(handler))).plan("x", seed=1)
+
+
+def test_spawn_biome_reply_drops_the_structure():
+    reply = {"changes": [{"op": "spawn_biome", "structure": None, "spacing": None, "separation": None,
+                          "biomes": None, "radius": None, "biome": "minecraft:cherry_grove"}]}
+    plan = fake_planner([json.dumps(reply)]).plan("spawn in a cherry grove", seed=12345)
+    assert plan.spec.changes[0].model_dump() == {"op": "spawn_biome", "biome": "minecraft:cherry_grove"}
+
+
+def test_schema_offers_only_surface_biomes_for_spawn():
+    from seedsmith.planner import llm_json_schema
+    biome = llm_json_schema()["properties"]["changes"]["items"]["properties"]["biome"]
+    assert "minecraft:cherry_grove" in biome["enum"] and "minecraft:deep_dark" not in biome["enum"]

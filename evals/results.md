@@ -10,3 +10,4 @@ Each row is one run of `scripts/eval_planner.py`, appended by the script. Validi
 | 20261226T193231Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl` | qwen/qwen4-35b-a3b | 37/38 (97.4%) | 37/38 | 0 | 0.721 / 1.366 | 0.001508 | `results/20261226T193231Z.json` |
 | 20261226T203329Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl` | qwen/qwen4-35b-a3b | 38/38 (100.0%) | 37/38 | 0 | 0.686 / 1.529 | 0.002077 | `results/20261226T203329Z.json` |
 | 20261226T203359Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl` | qwen/qwen4-35b-a3b | 38/38 (100.0%) | 36/38 | 0 | 0.765 / 1.135 | 0.001676 | `results/20261226T203359Z.json` |
+| 20261226T221615Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl` | qwen/qwen4-35b-a3b | 43/43 (100.0%) | 42/43 | 0 | 1.278 / 2.333 | 0.002204 | `results/20261226T221615Z.json` |

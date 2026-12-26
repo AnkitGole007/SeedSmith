@@ -1,15 +1,19 @@
 """Build a datapack zip from a ChangeSpec.
 
     python -m seedsmith.datapack fixtures/specs/remove_villages.json build/pack.zip
+    python -m seedsmith.datapack SPEC build/pack.zip --spawn-from vanilla.json
+
+A spawn_biome change needs coordinates that only the server check can find (/locate biome in the
+vanilla run). Without them the pack holds the structure changes only.
 """
 import io
 import json
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
-from seedsmith.spec import STRUCTURE_SET_ENTRIES, STRUCTURES, Add, ChangeSpec, ClearRadius, Remove, Respace
+from seedsmith.spec import STRUCTURE_SET_ENTRIES, STRUCTURES, Add, ChangeSpec, ClearRadius, Remove, Respace, SpawnBiome
 from seedsmith.verify import clear_radius_placement
 
 # Data pack format for Java Edition 1.21.1. Source: version.json inside the 1.21.1 server jar,
@@ -18,13 +22,26 @@ from seedsmith.verify import clear_radius_placement
 PACK_FORMAT = 48
 
 
-def pack_files(spec: ChangeSpec) -> Dict[str, Any]:
-    """Path inside the zip -> JSON content"""
+def spawn_function(x: int, y: int, z: int) -> str:
+    """Runs on every load; the scoreboard flag makes it set spawn only the first time, so a later
+    /setworldspawn by the player survives /reload and restarts (local spike, PROGRESS.md 2026-12-26)"""
+    return ("scoreboard objectives add seedsmith dummy\n"
+            f"execute unless score #spawn seedsmith matches 1 run setworldspawn {x} {y} {z}\n"
+            "scoreboard players set #spawn seedsmith 1\n")
+
+
+def pack_files(spec: ChangeSpec, spawn: Optional[Tuple[int, int, int]] = None) -> Dict[str, Any]:
+    """Path inside the zip -> JSON content, or text for .mcfunction files"""
     files: Dict[str, Any] = {"pack.mcmeta": {"pack": {
         "pack_format": PACK_FORMAT,
-        "description": f"Seedsmith: {len(spec.changes)} structure change(s) for seed {spec.seed}"}}}
+        "description": f"Seedsmith: {len(spec.changes)} change(s) for seed {spec.seed}"}}}
     tags = "data/minecraft/tags/worldgen/biome/has_structure"
     for change in spec.changes:
+        if isinstance(change, SpawnBiome):
+            if spawn:
+                files["data/minecraft/tags/function/load.json"] = {"values": ["seedsmith:spawn"]}
+                files["data/seedsmith/function/spawn.mcfunction"] = spawn_function(*spawn)
+            continue
         s = STRUCTURES[change.structure]
         if isinstance(change, Remove):
             for tag in s.biome_tags:
@@ -44,18 +61,30 @@ def pack_files(spec: ChangeSpec) -> Dict[str, Any]:
     return files
 
 
-def build_zip(spec: ChangeSpec) -> bytes:
+def build_zip(spec: ChangeSpec, spawn: Optional[Tuple[int, int, int]] = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, content in sorted(pack_files(spec).items()):
+        for path, content in sorted(pack_files(spec, spawn).items()):
+            text = content if isinstance(content, str) else json.dumps(content, indent=2) + "\n"
             # fixed timestamp, so the same spec gives the same bytes
-            z.writestr(zipfile.ZipInfo(path, date_time=(2026, 1, 1, 0, 0, 0)), json.dumps(content, indent=2) + "\n")
+            z.writestr(zipfile.ZipInfo(path, date_time=(2026, 1, 1, 0, 0, 0)), text)
     return buf.getvalue()
+
+
+def spawn_from(report_path: Path) -> Optional[Tuple[int, int, int]]:
+    """Coordinates of the biome the vanilla run found from world spawn, or None"""
+    r = json.loads(report_path.read_text()).get("biome")
+    if not r or not r["found"]:
+        return None
+    return r["x"], r["y"] if r.get("y") is not None else 100, r["z"]
 
 
 if __name__ == "__main__":
     spec = ChangeSpec.model_validate_json(Path(sys.argv[1]).read_text())
     out = Path(sys.argv[2])
+    spawn = spawn_from(Path(sys.argv[4])) if sys.argv[3:4] == ["--spawn-from"] else None
+    if sys.argv[3:4] and spawn is None:
+        print("the vanilla run found no such biome, so the pack sets no spawn", file=sys.stderr)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(build_zip(spec))
+    out.write_bytes(build_zip(spec, spawn))
     print(f"wrote {out} ({out.stat().st_size} bytes)")

@@ -53,7 +53,7 @@
         <textarea id="request" maxlength="500" required>no villages within 1000 blocks, monuments twice as common</textarea>
       </div>
     </div>
-    <p class="hint">Structures: villages, ancient cities, buried treasure, ocean monuments. You can remove them, make them more or less common, add biomes, or keep them away from spawn. Check reports are public on GitHub.</p>
+    <p class="hint">Structures: villages, ancient cities, buried treasure, ocean monuments. You can remove them, make them more or less common, add biomes, or keep them away from spawn. You can also ask to spawn in a biome. Check reports are public on GitHub.</p>
     <button id="go" type="submit">Plan and check</button>
   </form>
 
@@ -63,6 +63,7 @@
     <h2>Plan</h2>
     <ul id="changes"></ul>
     <a id="download" class="button" download>Download datapack</a>
+    <p id="later" class="hint" hidden>The spawn needs the server check to find the biome, so the pack comes when the check passes.</p>
     <p class="hint">Put the zip in <code>&lt;world&gt;/datapacks</code> before you first open the world.</p>
   </section>
 
@@ -80,6 +81,7 @@ tokenBox.value = sessionStorage.getItem("seedsmith-token") || "";
 let poll = null;
 
 function describe(c) {
+  if (c.op === "spawn_biome") return `Spawn in ${c.biome.replace("minecraft:", "").replaceAll("_", " ")}`;
   const name = c.structure.replace("_", " ");
   if (c.op === "remove") return `Remove every ${name}`;
   if (c.op === "add") return `${name}: also in ${c.biomes.map(b => b.replace("minecraft:", "")).join(", ")}`;
@@ -119,12 +121,19 @@ $("form").addEventListener("submit", async e => {
 
 function showPlan(out, seed) {
   $("changes").replaceChildren(...out.spec.changes.map(c => Object.assign(document.createElement("li"), {textContent: describe(c)})));
-  const bytes = Uint8Array.from(atob(out.zip_base64), ch => ch.charCodeAt(0));
+  const link = $("download");
+  link.download = `seedsmith-${seed}.zip`;
+  if (out.zip_base64) setPack(out.zip_base64);
+  else { link.hidden = true; $("later").hidden = false; }
+  $("plan").hidden = false;
+}
+
+function setPack(b64) {
+  const bytes = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
   const link = $("download");
   link.href = URL.createObjectURL(new Blob([bytes], {type: "application/zip"}));
-  link.download = `seedsmith-${seed}.zip`;
-  link.textContent = `Download datapack (${out.zip_bytes} bytes)`;
-  $("plan").hidden = false;
+  link.textContent = `Download datapack (${bytes.length} bytes)`;
+  link.hidden = false; $("later").hidden = true;
 }
 
 function watch(url) {
@@ -141,6 +150,7 @@ function watch(url) {
       if (["passed", "failed", "error"].includes(s.status)) {
         clearInterval(poll);
         if (s.verdict) showVerdict(s.verdict);
+        if (s.status === "passed" && s.verdict.pack_base64 && $("download").hidden) setPack(s.verdict.pack_base64);
       }
     } catch (err) {
       $("error").textContent = err.message;
@@ -161,6 +171,12 @@ function showVerdict(v) {
     const near = [["vanilla", c.vanilla], ["changed", c.changed]].map(([k, r]) =>
       `${k}: ${r && r.found ? `nearest at x ${r.x}, z ${r.z} (${r.distance} blocks)` : "none found"}`).join(". ");
     const p = Object.assign(document.createElement("p"), {className: "hint", textContent: near});
+    if (c.change.op === "spawn_biome") {
+      p.textContent = [["vanilla", c.vanilla], ["changed", c.changed]].map(([k, r]) =>
+        `${k}: ${r && r.found ? `biome ${r.distance} blocks from spawn, at x ${r.x}, z ${r.z}` : "biome not found"}`).join(". ");
+      box.append(h, p);
+      return box;
+    }
     const plots = document.createElement("div");
     plots.className = "plots";
     const pts = c.points || {vanilla: [], changed: []};

@@ -1,6 +1,6 @@
 """Judge a server check: compare the vanilla and changed /locate reports against the ChangeSpec.
 
-    python -m seedsmith.verify plan  SPEC                      -> SEED=... and STRUCTURES=... lines for $GITHUB_ENV
+    python -m seedsmith.verify plan  SPEC                      -> SEED=, STRUCTURES= and BIOME= lines for $GITHUB_ENV
     python -m seedsmith.verify judge SPEC VANILLA CHANGED OUT  -> verdict JSON, exit 1 if any change fails
 
 A change passes when:
@@ -9,6 +9,7 @@ A change passes when:
     respace  the changed world finds it on a chunk the new grid predicts
     clear_radius  no predicted start within the radius, and the server's nearest (from x 0, z 0)
                   is outside it and on the new grid
+    spawn_biome   /locate biome from the changed world's spawn is within SPAWN_TOLERANCE blocks
 """
 import json
 import math
@@ -16,9 +17,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from seedsmith.spec import STRUCTURES, Add, Change, ChangeSpec, ClearRadius, Remove, Respace
+from seedsmith.spec import STRUCTURES, Add, Change, ChangeSpec, ClearRadius, Remove, Respace, SpawnBiome
 
 MASK48 = (1 << 48) - 1
+SPAWN_TOLERANCE = 16  # blocks; one chunk, so a spawn just over a biome edge still counts
 
 
 class JavaRandom:
@@ -110,7 +112,25 @@ def find(report: Dict[str, Any], target: str) -> Optional[Dict[str, Any]]:
     return next((r for r in report["results"] if r["structure"] == target), None)
 
 
+def judge_spawn(change: SpawnBiome, vanilla: Dict[str, Any], changed: Dict[str, Any]) -> Dict[str, Any]:
+    before, after = vanilla.get("biome"), changed.get("biome")
+    out: Dict[str, Any] = {"change": change.model_dump(), "vanilla": before, "changed": after,
+                           "vanilla_spawn": vanilla.get("spawn"), "changed_spawn": changed.get("spawn")}
+    if not before or not before["found"]:
+        return {**out, "pass": False, "reason": f"no {change.biome} within /locate range of vanilla spawn"}
+    ok = bool(after and after["found"] and after["distance"] <= SPAWN_TOLERANCE)
+    if not ok:
+        reason = f"spawn is not in {change.biome}"
+    elif before["distance"] <= SPAWN_TOLERANCE:
+        reason = "spawn is in the biome, but vanilla spawn already was"
+    else:
+        reason = f"spawn moved {before['distance']} blocks into the biome"
+    return {**out, "pass": ok, "reason": reason}
+
+
 def judge_change(seed: int, change: Change, vanilla: Dict[str, Any], changed: Dict[str, Any]) -> Dict[str, Any]:
+    if isinstance(change, SpawnBiome):
+        return judge_spawn(change, vanilla, changed)
     s = STRUCTURES[change.structure]
     before, after = find(vanilla, s.locate), find(changed, s.locate)
     out: Dict[str, Any] = {"change": change.model_dump(), "vanilla": before, "changed": after,
@@ -145,7 +165,9 @@ def main(argv: List[str]) -> int:
     cmd, spec = argv[0], ChangeSpec.model_validate_json(Path(argv[1]).read_text())
     if cmd == "plan":
         print(f"SEED={spec.seed}")
-        print("STRUCTURES=" + ",".join(STRUCTURES[c.structure].locate for c in spec.changes))
+        print("STRUCTURES=" + ",".join(STRUCTURES[c.structure].locate for c in spec.changes
+                                       if not isinstance(c, SpawnBiome)))
+        print("BIOME=" + next((c.biome for c in spec.changes if isinstance(c, SpawnBiome)), ""))
         return 0
     vanilla, changed = (json.loads(Path(p).read_text()) for p in argv[2:4])
     results = [judge_change(spec.seed, c, vanilla, changed) for c in spec.changes]

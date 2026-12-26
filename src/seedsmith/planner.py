@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from pydantic import ValidationError
 
-from seedsmith.spec import OVERWORLD_BIOMES, STRUCTURES, ChangeSpec
+from seedsmith.spec import OVERWORLD_BIOMES, STRUCTURES, SURFACE_BIOMES, ChangeSpec
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Chosen for RealmWeaver-MADWE on 2026-12-25 from 3 eval runs: fastest and cheapest model tested
@@ -44,7 +44,7 @@ def _vanilla_table() -> str:
     return "\n".join(rows)
 
 
-SYSTEM_PROMPT = f"""You turn a Minecraft Java 1.21.1 player's request into structure changes for one world seed.
+SYSTEM_PROMPT = f"""You turn a Minecraft Java 1.21.1 player's request into world changes for one world seed.
 
 Return only a JSON object that matches the schema. Rules:
 - Structures you can change: village, ancient_city, buried_treasure, ocean_monument.
@@ -56,6 +56,9 @@ Return only a JSON object that matches the schema. Rules:
   - clear_radius: no start within radius blocks of spawn (x 0, z 0), for requests like "no villages
     within 1000 blocks". Only village, ancient_city and ocean_monument. The structure gets rarer
     everywhere as a side effect.
+  - spawn_biome: the player spawns in the given surface biome, for requests like "spawn in a
+    cherry grove" or "start in a desert". At most one. Set structure to null. Cave biomes
+    (deep_dark, dripstone_caves, lush_caves) are not possible.
   Set every field an op does not use to null.
 - Vanilla placement (chunks):
 {_vanilla_table()}
@@ -72,14 +75,15 @@ def llm_json_schema() -> Dict[str, Any]:
     change = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["op", "structure", "spacing", "separation", "biomes", "radius"],
+        "required": ["op", "structure", "spacing", "separation", "biomes", "radius", "biome"],
         "properties": {
-            "op": {"type": "string", "enum": ["remove", "respace", "add", "clear_radius"]},
-            "structure": {"type": "string", "enum": list(STRUCTURES)},
+            "op": {"type": "string", "enum": ["remove", "respace", "add", "clear_radius", "spawn_biome"]},
+            "structure": {"type": ["string", "null"], "enum": [*STRUCTURES, None]},
             "spacing": {"type": ["integer", "null"]},
             "separation": {"type": ["integer", "null"]},
             "biomes": {"type": ["array", "null"], "items": {"type": "string", "enum": sorted(OVERWORLD_BIOMES)}},
             "radius": {"type": ["integer", "null"]},
+            "biome": {"type": ["string", "null"], "enum": [*sorted(SURFACE_BIOMES), None]},
         },
     }
     return {"type": "object", "additionalProperties": False, "required": ["changes"],
@@ -88,11 +92,11 @@ def llm_json_schema() -> Dict[str, Any]:
 
 def to_spec(reply: Dict[str, Any], seed: int) -> ChangeSpec:
     """Keep only the fields each op uses, then validate"""
-    keep = {"remove": (), "respace": ("spacing", "separation"), "add": ("biomes",), "clear_radius": ("radius",)}
+    keep = {"remove": ("structure",), "respace": ("structure", "spacing", "separation"),
+            "add": ("structure", "biomes"), "clear_radius": ("structure", "radius"), "spawn_biome": ("biome",)}
     changes = []
     for c in reply["changes"]:
-        changes.append({"op": c.get("op"), "structure": c.get("structure"),
-                        **{k: c.get(k) for k in keep.get(c.get("op"), ())}})
+        changes.append({"op": c.get("op"), **{k: c.get(k) for k in keep.get(c.get("op"), ("structure",))}})
     return ChangeSpec.model_validate({"seed": seed, "changes": changes})
 
 

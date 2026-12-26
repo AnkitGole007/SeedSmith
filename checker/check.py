@@ -1,5 +1,6 @@
 """Server check: run a vanilla Java 1.21.1 server with a seed and an optional datapack,
 then report /datapack list and /locate results as JSON.
+With --biome it also runs /locate biome from world spawn and reads world spawn from level.dat.
 
     python checker/check.py --seed 12345 --datapack fixtures/datapacks/no_villages \
         --structures "#minecraft:village" --out report.json
@@ -10,6 +11,7 @@ environment, because starting it accepts the Minecraft EULA (https://aka.ms/Mine
 Stdlib only, so the CI job needs no pip install.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -94,12 +96,14 @@ class Rcon:
         self.sock.close()
 
 
-# 1.21.1 output, seen in CI run 51986792712:
+# 1.21.1 output, seen in CI run 51986792712 and the local biome spike (PROGRESS.md 2026-12-26):
 #   The nearest #minecraft:village (minecraft:village_plains) is at [-144, ~, -832] (835 blocks away)
+#   The nearest minecraft:cherry_grove is at [-416, 144, 768] (949 blocks away)
 #   Could not find a structure of type "#minecraft:village" nearby
+# The biome "not found" text is not yet seen in a run; the regex takes only its stable start.
 LOCATE_FOUND = re.compile(
-    r"The nearest (\S+)(?: \((\S+)\))? is at \[(-?\d+), (?:~|-?\d+), (-?\d+)\] \((\d+) blocks away\)")
-LOCATE_NONE = re.compile(r"Could not find a structure of type \"[^\"]+\" nearby")
+    r"The nearest (\S+)(?: \((\S+)\))? is at \[(-?\d+), (~|-?\d+), (-?\d+)\] \((\d+) blocks away\)")
+LOCATE_NONE = re.compile(r"Could not find a (?:structure|biome) of type \"[^\"]+\"")
 
 
 def parse_locate(structure: str, text: str) -> Dict[str, Any]:
@@ -107,7 +111,8 @@ def parse_locate(structure: str, text: str) -> Dict[str, Any]:
     m = LOCATE_FOUND.search(text)
     if m:
         return {"structure": structure, "found": True, "variant": m.group(2) or m.group(1),
-                "x": int(m.group(3)), "z": int(m.group(4)), "distance": int(m.group(5)), "raw": text}
+                "x": int(m.group(3)), "y": None if m.group(4) == "~" else int(m.group(4)),
+                "z": int(m.group(5)), "distance": int(m.group(6)), "raw": text}
     if LOCATE_NONE.search(text):
         return {"structure": structure, "found": False, "raw": text}
     raise SystemExit(f"unrecognised /locate output: {text!r}")
@@ -144,6 +149,17 @@ def write_server_dir(root: Path, seed: str, password: str, datapack: Optional[Pa
             shutil.copyfile(datapack, packs / datapack.name)
 
 
+def level_spawn(world: Path) -> List[int]:
+    """SpawnX, SpawnY, SpawnZ from level.dat (gzip NBT). Ponytail: finds the three int tags by name
+    instead of parsing NBT; a real parser if more fields are ever needed."""
+    raw = gzip.decompress((world / "level.dat").read_bytes())
+    out = []
+    for name in (b"SpawnX", b"SpawnY", b"SpawnZ"):
+        i = raw.index(b"\x03" + struct.pack(">H", len(name)) + name) + 3 + len(name)
+        out.append(struct.unpack(">i", raw[i:i + 4])[0])
+    return out
+
+
 def wait_ready(log: Path, proc: "subprocess.Popen[bytes]") -> float:
     start = time.monotonic()
     while time.monotonic() - start < READY_TIMEOUT_S:
@@ -172,14 +188,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--out", default="report.json")
     p.add_argument("--probe-distance", type=int, default=0,
                    help="also /locate from 8 points this many blocks from x 0, z 0, for the preview plot")
+    p.add_argument("--biome", default="", help="also /locate biome from world spawn, for example minecraft:cherry_grove")
     p.add_argument("--break-sha1", action="store_true", help="test only: expect a wrong hash, the run must fail")
     args = p.parse_args(argv)
 
     if not re.fullmatch(r"-?\d{1,19}", args.seed):
         raise SystemExit("seed must be an integer")
     structures = [s.strip() for s in args.structures.split(",") if s.strip()]
-    if not structures or not all(re.fullmatch(r"#?[a-z0-9_.-]+:[a-z0-9_./-]+", s) for s in structures):
+    resource = r"#?[a-z0-9_.-]+:[a-z0-9_./-]+"
+    if not (structures or args.biome) or not all(re.fullmatch(resource, s) for s in structures):
         raise SystemExit("structures must be resource ids like minecraft:monument or #minecraft:village")
+    if args.biome and not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", args.biome):
+        raise SystemExit("biome must be a resource id like minecraft:cherry_grove")
     datapack = None
     if args.datapack:
         repo = Path(__file__).resolve().parent.parent
@@ -216,6 +236,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 r = parse_locate(s, rcon.command(f"execute positioned 0 0 0 run locate structure {s}"))
                 r["seconds"] = round(time.monotonic() - t, 1)
                 results.append(r)
+            biome = None
+            if args.biome:
+                # RCON commands run from world spawn (local spike: 949 blocks from spawn, 873 from x 0, z 0)
+                biome = parse_locate(args.biome, rcon.command(f"locate biome {args.biome}"))
             probes = []
             for px, pz in probe_points(args.probe_distance):
                 for s in structures:
@@ -228,11 +252,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             if proc.poll() is None:
                 proc.kill()
 
+    spawn = level_spawn(root / "world")  # written when the server stops
     report = {
         "version": VERSION, "seed": args.seed, "server_jar_sha1": sha1,
         "datapack": datapack.name if datapack else None,
         "datapacks_enabled": parse_enabled_packs(packs_raw), "datapack_list_raw": packs_raw,
-        "results": results, "probes": probes, "server_ready_s": ready_s,
+        "results": results, "probes": probes, "spawn": spawn, "biome": biome, "server_ready_s": ready_s,
         "total_s": round(time.monotonic() - total_start, 1),
     }
     Path(args.out).write_text(json.dumps(report, indent=2) + "\n")
