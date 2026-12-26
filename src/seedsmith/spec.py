@@ -88,7 +88,7 @@ class Respace(_Change):
 class Add(_Change):
     """The structure can also start in these overworld biomes."""
     op: Literal["add"]
-    biomes: List[str] = Field(min_length=1, max_length=20)
+    biomes: List[str] = Field(min_length=1, max_length=len(OVERWORLD_BIOMES))
 
     @field_validator("biomes")
     @classmethod
