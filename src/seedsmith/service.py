@@ -2,6 +2,7 @@
 
     GET  /                   -> the page (static/index.html), no token
     GET  /healthz            -> liveness and settings, no token
+    GET  /map/...            -> the map's cubiomes.js and cubiomes.wasm, no token (built by the Dockerfile)
     POST /changes            {"request": "...", "seed": 12345}
                              -> ChangeSpec, datapack zip (base64) and a started server check.
                                 A spawn_biome plan has zip_base64 null: its pack comes with the verdict
@@ -33,6 +34,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from seedsmith.datapack import build_zip
@@ -44,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 UNKNOWN_COST_USD = 0.001  # counted when the provider reports no cost; above every measured request
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
+MAP_DIR = PAGE.parent / "map"  # filled by the Dockerfile's wasm stage; absent in a plain checkout
 MAX_CACHED_CHECKS = 200   # ponytail: finished verdicts cached in memory, lost on restart; GitHub keeps the source
 
 
@@ -54,8 +57,9 @@ class ChangeRequest(BaseModel):
 
 def create_app(access_token: Optional[str] = None, rate_limit_per_min: Optional[int] = None,
                daily_budget_usd: Optional[float] = None, planner: Optional[Planner] = None,
-               github: Optional[GitHub] = None) -> FastAPI:
+               github: Optional[GitHub] = None, map_dir: Path = MAP_DIR) -> FastAPI:
     app = FastAPI(title="Seedsmith")
+    app.mount("/map", StaticFiles(directory=map_dir, check_dir=False), name="map")
     planner = planner or Planner()
     github = github or GitHub()
     finished: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()

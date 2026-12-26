@@ -196,3 +196,11 @@ def test_verdict_carries_the_pack_from_the_artifact():
     gh = fake_github([run()], [{"id": 3, "name": "check-7"}], {"pass": True, "changes": []}, pack=b"PK-bytes")
     out = gh.status(CHECK)
     assert base64.b64decode(out["verdict"]["pack_base64"]) == b"PK-bytes"
+
+
+def test_map_files_are_served_without_a_token(tmp_path):
+    (tmp_path / "cubiomes.wasm").write_bytes(b"\0asm")
+    c = client(map_dir=tmp_path)
+    r = c.get("/map/cubiomes.wasm")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/wasm" and r.content == b"\0asm"
+    assert c.get("/map/missing.js").status_code == 404

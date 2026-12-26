@@ -34,6 +34,26 @@ jobs:
     - name: Test
       run: pytest -v
 
+  map:
+    # Builds the map wasm from the Dockerfile stage and checks its start chunks against seedsmith.verify
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Build the map files
+      run: docker build --target wasm-files -o build/map .
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Compare start chunks with potential_chunk
+      run: |
+        pip install -r requirements-service.txt
+        ls -l build/map
+        python scripts/compare_map.py build/map/cubiomes.js
+
   audit:
     # Known-vulnerability and code scan for the packages in the deployed service image
     runs-on: ubuntu-latest
