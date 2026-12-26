@@ -1,0 +1,9 @@
+# Tool settings only. The service runs from src/ (PYTHONPATH in the Dockerfile), it is not installed.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.mypy]
+files = ["src"]
+mypy_path = "src"
+strict = true

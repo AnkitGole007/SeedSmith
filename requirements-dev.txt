@@ -1,0 +1,8 @@
+# Test and check tools, not in the service image.
+-r requirements-service.txt
+httpx==0.28.1
+pytest==9.2.0
+mypy==2.5.0
+bandit==1.9.4
+pip-audit==2.10.1
+pre-commit==4.7.0

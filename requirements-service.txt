@@ -1,0 +1,7 @@
+# Packages in the deployed service image (Dockerfile). CI runs pip-audit on this file.
+# Versions copied from RealmWeaver-MADWE requirements-service.txt, tested there on 2026-12-26 with Python 3.11.
+pydantic==2.11.7
+fastapi==0.141.1
+starlette==1.7.0
+uvicorn==0.35.0
+anyio==4.16.0
