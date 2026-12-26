@@ -1,0 +1,8 @@
+# Planner eval results
+
+Each row is one run of `scripts/eval_planner.py`, appended by the script. Validity counts a ChangeSpec or a clean decline. Gold counts outcomes that match the expected changes in the prompt file. The JSON file has every raw reply.
+
+| Run (UTC) | Command | Model | Valid | Gold | Repairs | Latency p50 / p95 (s) | Cost (USD) | File |
+|---|---|---|---|---|---|---|---|---|
+| 20261226T182516Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl --limit 3` | qwen/qwen4-35b-a3b | 3/3 (100.0%) | 3/3 | 0 | 0.424 / 0.613 | 0.000103 | `results/20261226T182516Z.json` |
+| 20261226T182551Z | `python scripts/eval_planner.py --prompts evals/change_prompts.jsonl` | qwen/qwen4-35b-a3b | 35/35 (100.0%) | 34/34 | 0 | 0.682 / 1.077 | 0.001209 | `results/20261226T182551Z.json` |

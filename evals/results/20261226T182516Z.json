@@ -1,0 +1,90 @@
+{
+  "run_at_utc": "20261226T182516Z",
+  "prompt_file": "evals/change_prompts.jsonl",
+  "prompt_sha256": "4489d82a813823bad6eef4f907144d807a70d6cff4a3aed9175811185653da3d",
+  "summary": {
+    "model": "qwen/qwen4-35b-a3b",
+    "prompts": 3,
+    "valid": 3,
+    "validity": 1.0,
+    "gold_matches": 3,
+    "gold_scored": 3,
+    "gold_misses": {},
+    "invalid": {},
+    "repairs": 0,
+    "latency_p50_s": 0.424,
+    "latency_p95_s": 0.613,
+    "cost_total_usd": 0.000103
+  },
+  "rows": [
+    {
+      "id": "c01",
+      "prompt": "No villages at all.",
+      "spec": {
+        "seed": 12345,
+        "changes": [
+          {
+            "structure": "village",
+            "op": "remove"
+          }
+        ]
+      },
+      "raw": [
+        "{\"changes\":[{\"op\":\"remove\",\"structure\":\"village\",\"spacing\":null,\"separation\":null,\"biomes\":null}]}"
+      ],
+      "repairs": 0,
+      "latency_s": 0.613,
+      "input_tokens": 384,
+      "output_tokens": 93,
+      "cost_usd": 5.652e-05,
+      "valid": true,
+      "gold_error": null
+    },
+    {
+      "id": "c02",
+      "prompt": "Remove ocean monuments.",
+      "spec": {
+        "seed": 12345,
+        "changes": [
+          {
+            "structure": "ocean_monument",
+            "op": "remove"
+          }
+        ]
+      },
+      "raw": [
+        "{\"changes\":[{\"op\":\"remove\",\"structure\":\"ocean_monument\",\"spacing\":null,\"separation\":null,\"biomes\":null}]}"
+      ],
+      "repairs": 0,
+      "latency_s": 0.424,
+      "input_tokens": 383,
+      "output_tokens": 60,
+      "cost_usd": 2.229e-05,
+      "valid": true,
+      "gold_error": null
+    },
+    {
+      "id": "c03",
+      "prompt": "I hate ancient cities, get rid of them",
+      "spec": {
+        "seed": 12345,
+        "changes": [
+          {
+            "structure": "ancient_city",
+            "op": "remove"
+          }
+        ]
+      },
+      "raw": [
+        "{\n  \"changes\": [\n    {\n      \"op\": \"remove\",\n      \"structure\": \"ancient_city\"\n    , \"spacing\": null, \"separation\": null, \"biomes\": null}\n  ]\n}"
+      ],
+      "repairs": 0,
+      "latency_s": 0.363,
+      "input_tokens": 388,
+      "output_tokens": 69,
+      "cost_usd": 2.406e-05,
+      "valid": true,
+      "gold_error": null
+    }
+  ]
+}
