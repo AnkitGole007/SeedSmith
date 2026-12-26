@@ -32,6 +32,13 @@
   figure { margin: 0; } figcaption { font-size: 14px; color: var(--muted); text-align: center; }
   svg { background: #fbfcfe; border: 1px solid var(--line); border-radius: 6px; }
   .legend { font-size: 14px; color: var(--muted); margin-top: 8px; }
+  #map canvas { width: 100%; max-width: 512px; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 6px;
+                image-rendering: pixelated; cursor: grab; touch-action: none; display: block; }
+  .tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 14px; }
+  .tools button { margin: 0; padding: 4px 12px; }
+  .tools label { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin: 0; }
+  .tools input { width: auto; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #999; }
   @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -46,7 +53,8 @@
     <div class="row">
       <div>
         <label for="seed">Seed</label>
-        <input id="seed" inputmode="numeric" value="12345" required pattern="-?[0-9]{1,19}">
+        <input id="seed" value="12345" required>
+        <p id="seednum" class="hint"></p>
       </div>
       <div>
         <label for="request">Request</label>
@@ -58,6 +66,18 @@
   </form>
 
   <p id="error" class="error" role="alert"></p>
+
+  <section id="map">
+    <h2>Original map</h2>
+    <p class="hint">The vanilla 1.21.1 world for this seed, computed in your browser with cubiomes. Drag to move, scroll or use the buttons to zoom. Structure dots are starts in an allowed biome; a few can still fail in game, which only the server check shows.</p>
+    <canvas id="mapcanvas" aria-label="Biome map with structure starts"></canvas>
+    <div class="tools">
+      <button id="zoomin" type="button" aria-label="Zoom in">+</button>
+      <button id="zoomout" type="button" aria-label="Zoom out">−</button>
+      <span id="layers"></span>
+    </div>
+    <p id="mapinfo" class="hint" aria-live="polite">Loading the map…</p>
+  </section>
 
   <section id="plan" hidden>
     <h2>Plan</h2>
@@ -74,6 +94,8 @@
   </section>
 </main>
 
+<script src="/map/cubiomes.js"></script>
+<script src="/map/map.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const tokenBox = $("token");
@@ -99,8 +121,9 @@ async function api(path, options = {}) {
 
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
-  const seed = $("seed").value.trim();
-  if (!/^-?\d{1,19}$/.test(seed)) { $("error").textContent = "The seed must be a whole number."; return; }
+  const parsed = window.SeedsmithMap ? SeedsmithMap.parseSeed($("seed").value) : null;
+  if (parsed === null) { $("error").textContent = "Enter a seed."; return; }
+  const seed = parsed.toString();
   sessionStorage.setItem("seedsmith-token", tokenBox.value);
   clearInterval(poll);
   $("error").textContent = ""; $("plan").hidden = true; $("check").hidden = true; $("results").replaceChildren();
@@ -212,6 +235,36 @@ function plot(title, points, color, extent, radius) {
   fig.append(svg, Object.assign(document.createElement("figcaption"), {textContent: `${title} (${points.length} found)`}));
   return fig;
 }
+
+// --- original map
+let view = null;
+function seedChanged() {
+  if (!window.SeedsmithMap) return;
+  const parsed = SeedsmithMap.parseSeed($("seed").value);
+  const text = $("seed").value.trim();
+  $("seednum").textContent = parsed !== null && parsed.toString() !== text.replace(/^\+/, "") ? `Seed number: ${parsed}` : "";
+  if (view && parsed !== null && parsed !== view.seed) view.setSeed(parsed);
+}
+if (window.SeedsmithMap && window.Cubiomes) {
+  Cubiomes().then(m => {
+    view = new SeedsmithMap.MapView(m, $("mapcanvas"), $("mapinfo"));
+    $("zoomin").onclick = () => view.zoomBy(-1);
+    $("zoomout").onclick = () => view.zoomBy(1);
+    $("layers").replaceChildren(...Object.entries(SeedsmithMap.STRUCTURES).map(([name, st]) => {
+      const l = document.createElement("label");
+      l.innerHTML = `<input type="checkbox" checked> <span class="dot"></span> `;
+      l.querySelector(".dot").style.background = st.color;
+      l.append(st.label);
+      l.querySelector("input").onchange = e => { view.show[name] = e.target.checked; view.draw(); };
+      return l;
+    }));
+    seedChanged();
+  }).catch(err => { $("mapinfo").textContent = "The map could not load: " + err; });
+} else {
+  $("mapinfo").textContent = "The map files are missing. They are built by the Dockerfile.";
+}
+let seedTimer = null;
+$("seed").addEventListener("input", () => { clearTimeout(seedTimer); seedTimer = setTimeout(seedChanged, 400); });
 </script>
 </body>
 </html>
