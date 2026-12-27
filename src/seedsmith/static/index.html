@@ -76,7 +76,7 @@
       <button type="button" data-mode="original">Original</button>
       <button type="button" data-mode="updated">With the pack</button>
       <button type="button" data-mode="compare">Compare</button>
-      <span><span class="dot" style="background:#16a34a"></span> added <b style="color:#dc2626">✕</b> removed</span>
+      <span><span class="dot" style="background:#16a34a"></span> added <b style="color:#dc2626">✕</b> removed <b>✓</b> server check found it</span>
     </div>
     <canvas id="mapcanvas" aria-label="Biome map with structure starts"></canvas>
     <div class="tools">
@@ -186,7 +186,7 @@ function watch(url) {
       if (s.run_url) { $("run").href = s.run_url; $("run").textContent = "GitHub run"; }
       if (["passed", "failed", "error"].includes(s.status)) {
         clearInterval(poll);
-        if (s.verdict) showVerdict(s.verdict);
+        if (s.verdict) { showVerdict(s.verdict); if (view) view.setProof(s.verdict); }
         if (s.status === "passed" && s.verdict.pack_base64 && $("download").hidden) setPack(s.verdict.pack_base64);
       }
     } catch (err) {
@@ -288,8 +288,12 @@ function showCounts(v) {
   const items = Object.keys(v.changes).filter(name => v.counts[name]).map(name => {
     const c = v.counts[name], label = SeedsmithMap.STRUCTURES[name].label;
     const li = document.createElement("li");
-    if (v.mode !== "compare") { li.textContent = `${label}: ${c.kept} in view`; return li; }
-    li.textContent = `${label}: ${c.removed} removed, ${c.added} added, ${c.kept} kept in view.`;
+    const proof = v.proof[name] ? ` ${c.confirmed} confirmed by the server check (✓).` : "";
+    if (v.mode !== "compare") li.textContent = `${label}: ${c.kept} in view.${proof}`;
+    else li.textContent = `${label}: ${c.removed} removed, ${c.added} added, ${c.kept} kept in view.${proof}`;
+    if (c.server_only) li.append(Object.assign(document.createElement("span"), {className: "warn",
+      textContent: ` ${c.server_only} found by the server but missing on the map (hollow squares).`}));
+    if (v.mode !== "compare") return li;
     if (c.removed + c.added === 0) {
       const w = Object.assign(document.createElement("span"), {className: "warn",
         textContent: " The pack changes no start in this view. Zoom out or move the map; if it stays at 0, the change may do nothing here."});

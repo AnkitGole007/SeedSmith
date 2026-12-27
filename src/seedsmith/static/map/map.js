@@ -45,7 +45,7 @@
       this.grid = this.m._malloc(N * N * 4);
       this.starts = this.m._malloc(8 * 20000);
       this.image = null; this.drawn = [];
-      this.changes = {}; this.mode = "original"; this.counts = {};
+      this.changes = {}; this.mode = "original"; this.counts = {}; this.proof = {};
       this.listen();
     }
 
@@ -53,7 +53,7 @@
 
     // map: the "map" object from POST /changes. Structures it leaves out keep their vanilla starts.
     setChanges(map) {
-      this.changes = {};
+      this.changes = {}; this.proof = {};
       for (const [name, c] of Object.entries(map || {})) {
         if (!STRUCTURES[name]) continue;  // buried treasure is not drawn
         this.changes[name] = {op: c.op, placement: c.placement, radius: c.radius,
@@ -64,6 +64,18 @@
     }
 
     setMode(mode) { this.mode = mode; this.draw(); }
+
+    // verdict: the server check's verdict. Its points are the starts /locate found in each world.
+    setProof(verdict) {
+      this.proof = {};
+      for (const c of (verdict && verdict.changes) || []) {
+        const name = c.change && c.change.structure;
+        if (!STRUCTURES[name] || !c.points) continue;
+        const set = pts => new Set(pts.map(([x, z]) => `${x},${z}`));
+        this.proof[name] = {vanilla: set(c.points.vanilla || []), changed: set(c.points.changed || [])};
+      }
+      this.draw();
+    }
 
     setSeed(seed) {
       const s = BigInt.asUintN(64, seed);
@@ -136,7 +148,8 @@
 
     drawStarts(name, st, x0, z0) {
       const [vanilla, updated] = this.vanillaAndUpdated(name, st, x0, z0);
-      const count = {removed: 0, added: 0, kept: 0};
+      const count = {removed: 0, added: 0, kept: 0, confirmed: 0, server_only: 0};
+      const proof = this.proof[name];
       const marks = [];
       if (this.mode === "original") for (const v of vanilla.values()) marks.push([v, "kept"]);
       else if (this.mode === "updated") for (const u of updated.values()) marks.push([u, "kept"]);
@@ -144,10 +157,31 @@
         for (const [k, v] of vanilla) marks.push([v, updated.has(k) ? "kept" : "removed"]);
         for (const [k, u] of updated) if (!vanilla.has(k)) marks.push([u, "added"]);
       }
+      // which server world confirms a mark: vanilla for original and removed, the changed world otherwise
+      const worlds = kind => this.mode === "original" || kind === "removed" ? ["vanilla"]
+        : this.mode === "updated" || kind === "added" ? ["changed"] : ["vanilla", "changed"];
       for (const [d, kind] of marks) {
         count[kind]++;
-        this.drawn.push({name, kind, x: d.x, z: d.z, px: d.px, pz: d.pz});
+        const key = `${d.x},${d.z}`;
+        const confirmed = !!proof && worlds(kind).some(w => proof[w].has(key));
+        if (confirmed) count.confirmed++;
+        this.drawn.push({name, kind, confirmed, x: d.x, z: d.z, px: d.px, pz: d.pz});
         this.mark(d.px, d.pz, kind === "kept" ? st.color : kind === "added" ? ADDED : REMOVED, kind === "removed");
+        if (confirmed) this.tick(d.px, d.pz);
+      }
+      // starts the server found that the map does not show: a map error, drawn as a hollow square
+      if (proof) {
+        const shown = new Set(marks.map(([d]) => `${d.x},${d.z}`));
+        const want = this.mode === "original" ? ["vanilla"] : this.mode === "updated" ? ["changed"] : ["vanilla", "changed"];
+        const [x0b, z0b] = [x0 * this.scale, z0 * this.scale], size = N * this.scale;
+        for (const w of want) for (const key of proof[w]) {
+          const [x, z] = key.split(",").map(Number);
+          if (shown.has(key) || x < x0b || z < z0b || x >= x0b + size || z >= z0b + size) continue;
+          count.server_only++;
+          const px = (x / this.scale - x0) * PX, pz = (z / this.scale - z0) * PX;
+          this.drawn.push({name, kind: "server only", confirmed: true, x, z, px, pz});
+          this.ctx.lineWidth = 2; this.ctx.strokeStyle = "#000"; this.ctx.strokeRect(px - 6, pz - 6, 12, 12);
+        }
       }
       this.counts[name] = count;
       const c = this.changes[name];
@@ -155,6 +189,15 @@
         const px = (0 - x0) * PX, pz = (0 - z0) * PX;
         this.ctx.beginPath(); this.ctx.arc(px, pz, c.radius / this.scale * PX, 0, 2 * Math.PI);
         this.ctx.setLineDash([6, 4]); this.ctx.lineWidth = 2; this.ctx.strokeStyle = REMOVED; this.ctx.stroke(); this.ctx.setLineDash([]);
+      }
+    }
+
+    // a check mark up and right of a start: the server check found this start
+    tick(px, pz) {
+      const ctx = this.ctx, x = px + 5, y = pz - 5;
+      for (const [w, c] of [[4, "#fff"], [2, "#000"]]) {
+        ctx.lineWidth = w; ctx.strokeStyle = c;
+        ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x, y + 3); ctx.lineTo(x + 6, y - 4); ctx.stroke();
       }
     }
 
@@ -209,7 +252,8 @@
           return;
         }
         const h = this.at(px, pz);
-        const tag = h.start && h.start.kind !== "kept" ? ` (${h.start.kind} by the pack)` : "";
+        const tag = !h.start ? "" : (h.start.kind === "server only" ? " (found by the server, missing on the map)"
+          : (h.start.kind !== "kept" ? ` (${h.start.kind} by the pack)` : "") + (h.start.confirmed ? ", confirmed by the server check" : ""));
         const what = h.start ? `${STRUCTURES[h.start.name].label} at x ${h.start.x}, z ${h.start.z}${tag}` : `x ${h.x}, z ${h.z}: ${h.biome.replaceAll("_", " ")}`;
         c.title = what;
         this.status(what);
